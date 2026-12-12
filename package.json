@@ -1,0 +1,19 @@
+{
+  "name": "metro-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted YouTube Music web client inspired by Metrolist",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "start": "concurrently -n backend,frontend -c cyan,magenta \"npm run dev --workspace=backend\" \"npm run dev --workspace=frontend\"",
+    "dev": "npm start",
+    "build": "npm run build --workspace=backend && npm run build --workspace=frontend",
+    "start:prod": "npm run start --workspace=backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
