@@ -1,0 +1,40 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+interface SettingsState {
+  theme: 'dark' | 'light';
+  dynamicColor: boolean;
+  quality: 'high' | 'medium' | 'low';
+  apiUrl: string;
+  authToken: string;
+  listenRoom: string;
+  setTheme: (theme: 'dark' | 'light') => void;
+  setDynamicColor: (enabled: boolean) => void;
+  setQuality: (quality: 'high' | 'medium' | 'low') => void;
+  setApiUrl: (url: string) => void;
+  setAuthToken: (token: string) => void;
+  setListenRoom: (room: string) => void;
+}
+
+export const useSettingsStore = create<SettingsState>()(
+  persist(
+    (set) => ({
+      theme: 'dark',
+      dynamicColor: true,
+      quality: 'high',
+      apiUrl: import.meta.env.VITE_API_URL || 'http://localhost:3001',
+      authToken: '',
+      listenRoom: '',
+      setTheme: (theme) => {
+        document.documentElement.setAttribute('data-theme', theme);
+        set({ theme });
+      },
+      setDynamicColor: (dynamicColor) => set({ dynamicColor }),
+      setQuality: (quality) => set({ quality }),
+      setApiUrl: (apiUrl) => set({ apiUrl }),
+      setAuthToken: (authToken) => set({ authToken }),
+      setListenRoom: (listenRoom) => set({ listenRoom }),
+    }),
+    { name: 'metro-web-settings' }
+  )
+);
