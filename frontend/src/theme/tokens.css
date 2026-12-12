@@ -255,6 +255,10 @@ select {
     display: none !important;
   }
 
+  .mobile-only-play {
+    display: grid !important;
+  }
+
   .mobile-nav {
     display: flex;
     justify-content: space-around;

@@ -43,8 +43,26 @@ export async function resolveAudioStream(
   const yt = await getInnertube();
   const info = await yt.music.getInfo(videoId);
 
-  const audioQuality = quality === 'low' ? 'LOW' : quality === 'medium' ? 'MEDIUM' : 'BEST';
-  const format = info.chooseFormat({ type: 'audio', quality: audioQuality });
+  const adaptive = (info.streaming_data?.adaptive_formats || []).filter(
+    (f: any) => f.has_audio && !f.has_video
+  );
+  const candidates =
+    adaptive.length > 0
+      ? adaptive
+      : (info.streaming_data?.formats || []).filter((f: any) => f.has_audio);
+
+  if (candidates.length === 0) {
+    throw new Error(`No audio formats available for ${videoId}`);
+  }
+
+  const sorted = [...candidates].sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+  const format =
+    quality === 'low'
+      ? sorted[sorted.length - 1]
+      : quality === 'medium'
+        ? sorted[Math.floor(sorted.length / 2)]
+        : sorted[0];
+
   const url = await format.decipher(yt.session.player);
 
   if (!url) {

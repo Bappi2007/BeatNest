@@ -1,5 +1,19 @@
-import { Innertube, UniversalCache } from 'youtubei.js';
+import vm from 'node:vm';
+import { Innertube, Platform, UniversalCache } from 'youtubei.js';
 import type { NormalizedItem, NormalizedShelf, NormalizedTrack, Thumbnail } from '../types.js';
+
+// Register JS evaluator required by youtubei.js v16+ for deciphering player URLs
+Platform.shim.eval = async (data: any, env: Record<string, any>) => {
+  const properties: string[] = [];
+  if (env.n) {
+    properties.push(`n: exportedVars.nFunction(${JSON.stringify(env.n)})`);
+  }
+  if (env.sig) {
+    properties.push(`sig: exportedVars.sigFunction(${JSON.stringify(env.sig)})`);
+  }
+  const code = `(() => {\n${data.output}\nreturn { ${properties.join(', ')} };\n})()`;
+  return vm.runInNewContext(code);
+};
 
 let ytInstance: Innertube | null = null;
 let activeCookie: string | null = null;
