@@ -110,3 +110,48 @@ Before exposing your Pi 3 to the internet:
    * **Output Directory:** `dist`
    * **Environment Variable:** `VITE_API_URL=https://music-api.yourdomain.com`
 3. Deploy and open your `https://your-app.vercel.app` URL from any browser, anywhere.
+
+---
+
+## 4. Docker Self-Hosting (Recommended for Pi 3 & Any Server)
+
+Using Docker lets you run the backend (and optional `cloudflared` tunnel) with one command while keeping `npm start` for local laptop development.
+
+### Example `docker-compose.yml`
+```yaml
+services:
+  backend:
+    image: ghcr.io/bappi2007/metrolist-web-backend:latest
+    container_name: metro-backend
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./data:/app/data   # Persists SQLite DB & auth state
+    environment:
+      - PORT=3001
+      - DB_PATH=/app/data/metro.db
+      - APP_AUTH_TOKEN=${APP_AUTH_TOKEN}
+      - CORS_ORIGIN=${CORS_ORIGIN}
+
+  # Optional: expose Pi 3 safely to Vercel without router port-forwarding
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: metro-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - backend
+```
+
+### Important Rule for Raspberry Pi 3 (1 GB RAM)
+Do **not** run `docker build` directly on the Pi 3. Build the `linux/arm64` image on your laptop (or via GitHub Actions) and pull it on the Pi:
+```bash
+# On your laptop: build & push multi-arch image
+docker buildx build --platform linux/amd64,linux/arm64 -t ghcr.io/bappi2007/metrolist-web-backend:latest --push ./backend
+
+# On your Raspberry Pi 3: pull & run
+docker compose pull
+docker compose up -d
+```
+

@@ -28,6 +28,7 @@ Metro Web solves this with a **separated `frontend/` + `backend/` architecture**
 | --- | --- |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, audio streaming flow, backend engine comparison, and feature compatibility |
 | [API_SPEC.md](docs/API_SPEC.md) | REST & WebSocket contract between `frontend/` and `backend/` |
+| [UI_DESIGN.md](docs/UI_DESIGN.md) | Material 3 Expressive web UI layout, screens, theming, and frontend structure |
 | [ROADMAP.md](docs/ROADMAP.md) | Step-by-step implementation phases from initial setup to production |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Setup guides for Laptop (`npm start`), Raspberry Pi 3, Vercel, and Cloudflare Tunnel |
 

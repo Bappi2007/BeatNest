@@ -80,10 +80,11 @@ Follow these phases in order. Each phase produces a testable milestone so you ca
 
 ---
 
-## Phase 6: Deployment (Raspberry Pi 3 + Vercel)
-**Goal:** Run 24/7 on your Raspberry Pi 3 and access it from anywhere.
+## Phase 6: Deployment (Docker, Raspberry Pi 3 & Vercel)
+**Goal:** Package for one-command self-hosting, run 24/7 on your Raspberry Pi 3, and access from anywhere.
 
-1. Deploy `backend/` to the Raspberry Pi 3 using `pm2` or `systemd` (see [DEPLOYMENT.md](DEPLOYMENT.md)).
-2. Set up **Cloudflare Tunnel (`cloudflared`)** on the Pi 3 for free HTTPS access without router port-forwarding.
-3. Deploy `frontend/` to **Vercel** with `VITE_API_URL` pointing to your Pi's tunnel URL.
-4. **Milestone:** Open your `https://your-app.vercel.app` URL from any browser on any network and stream music through your Pi 3.
+1. Add `backend/Dockerfile` (multi-stage build) and root `docker-compose.yml` (backend + SQLite `./data` volume + optional `cloudflared` tunnel).
+2. Set up GitHub Actions (or `docker buildx` on your laptop) to publish `linux/amd64` and `linux/arm64` images to `ghcr.io` so the Pi 3 never has to build images locally.
+3. Deploy `backend/` to the Raspberry Pi 3 using `docker compose up -d` (or `pm2` / `systemd`, see [DEPLOYMENT.md](DEPLOYMENT.md)).
+4. Deploy `frontend/` to **Vercel** with `VITE_API_URL` pointing to your Pi's Cloudflare Tunnel URL.
+5. **Milestone:** Open your `https://your-app.vercel.app` URL from any browser on any network and stream music through your Pi 3.
