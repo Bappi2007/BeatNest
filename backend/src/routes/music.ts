@@ -138,40 +138,88 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     const { quality } = req.query as { quality?: 'high' | 'medium' | 'low' };
     const resolved = await resolveAudioStream(videoId, quality || 'high');
 
-    const headers: Record<string, string> = {
+    const CHUNK_SIZE = 512 * 1024; // 512 KB bounded chunks avoid YouTube googlevideo 403 on open-ended ranges
+    const totalLength = resolved.contentLength;
+    const baseHeaders: Record<string, string> = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     };
-    if (req.headers.range) {
-      headers['Range'] = req.headers.range;
-    }
 
-    const upstream = await fetch(resolved.url, { headers });
-    if (!upstream.ok && upstream.status !== 206) {
-      return reply.code(upstream.status).send({ error: 'Upstream stream error' });
-    }
+    const rangeHeader = req.headers.range;
+    if (rangeHeader) {
+      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+      const start = match ? Number(match[1]) : 0;
+      const requestedEnd = match && match[2] ? Number(match[2]) : undefined;
+      let end = requestedEnd !== undefined ? Math.min(requestedEnd, start + CHUNK_SIZE - 1) : start + CHUNK_SIZE - 1;
+      if (totalLength && end >= totalLength) {
+        end = totalLength - 1;
+      }
 
-    reply.code(upstream.status);
-    const passthroughHeaders = [
-      'content-type',
-      'content-length',
-      'content-range',
-      'accept-ranges',
-    ];
-    for (const h of passthroughHeaders) {
-      const val = upstream.headers.get(h);
-      if (val) reply.header(h, val);
-    }
-    if (!upstream.headers.get('accept-ranges')) {
+      const upstream = await fetch(resolved.url, {
+        headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        return reply.code(upstream.status).send({ error: 'Upstream stream error' });
+      }
+
+      reply.code(206);
+      reply.header('content-type', upstream.headers.get('content-type') || resolved.mimeType);
       reply.header('accept-ranges', 'bytes');
+      reply.header('cache-control', 'no-store');
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) reply.header('content-range', contentRange);
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) reply.header('content-length', contentLength);
+
+      if (!upstream.body) {
+        return reply.code(502).send({ error: 'Empty upstream stream' });
+      }
+      return reply.send(Readable.fromWeb(upstream.body as any));
     }
+
+    // No Range header from browser: stream sequentially in 512 KB chunks as 200 OK
+    const stream = new Readable({ read() {} });
+    let closed = false;
+    req.raw.on('close', () => {
+      closed = true;
+      stream.destroy();
+    });
+
+    reply.code(200);
+    reply.header('content-type', resolved.mimeType);
+    reply.header('accept-ranges', 'bytes');
     reply.header('cache-control', 'no-store');
-
-    if (!upstream.body) {
-      return reply.code(502).send({ error: 'Empty upstream stream' });
+    if (totalLength) {
+      reply.header('content-length', String(totalLength));
     }
 
-    return reply.send(Readable.fromWeb(upstream.body as any));
+    (async () => {
+      try {
+        let offset = 0;
+        let knownTotal = totalLength;
+        while (!closed && (knownTotal === undefined || offset < knownTotal)) {
+          const end = knownTotal !== undefined ? Math.min(offset + CHUNK_SIZE - 1, knownTotal - 1) : offset + CHUNK_SIZE - 1;
+          const res = await fetch(resolved.url, {
+            headers: { ...baseHeaders, Range: `bytes=${offset}-${end}` },
+          });
+          if (!res.ok && res.status !== 206) break;
+          const cr = res.headers.get('content-range');
+          if (cr) {
+            const totalMatch = /\/(\d+)$/.exec(cr);
+            if (totalMatch) knownTotal = Number(totalMatch[1]);
+          }
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length === 0 || closed) break;
+          stream.push(buf);
+          offset += buf.length;
+        }
+        if (!closed) stream.push(null);
+      } catch (err) {
+        if (!closed) stream.destroy(err as Error);
+      }
+    })();
+
+    return reply.send(stream);
   });
 
   app.get('/api/lyrics/:videoId', async (req) => {

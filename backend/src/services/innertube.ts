@@ -61,6 +61,24 @@ function parseDurationToSeconds(text?: string): number | undefined {
   return undefined;
 }
 
+function parseArtistsFromText(text?: string): { name: string }[] | undefined {
+  if (!text) return undefined;
+  const parts = text
+    .split('•')
+    .map((p) => p.trim())
+    .filter((p) => {
+      if (!p) return false;
+      const lower = p.toLowerCase();
+      if (['song', 'video', 'album', 'ep', 'single', 'playlist'].includes(lower)) return false;
+      if (/^\d+(\.\d+)?[kmb]?\s+(plays|views|listeners)$/i.test(p)) return false;
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(p)) return false;
+      if (/^\d{4}$/.test(p)) return false;
+      return true;
+    });
+  if (parts.length === 0) return undefined;
+  return [{ name: parts[0] }];
+}
+
 function normalizeItem(raw: any): NormalizedItem | null {
   if (!raw) return null;
   const itemType = String(raw.item_type || raw.type || '').toLowerCase();
@@ -79,11 +97,19 @@ function normalizeItem(raw: any): NormalizedItem | null {
   const id = String(raw.id || videoId || raw.endpoint?.payload?.browseId || '');
   if (!id && !title) return null;
 
-  const artists = Array.isArray(raw.artists)
-    ? raw.artists.map((a: any) => ({ id: a.channel_id || a.id, name: String(a.name || '') }))
-    : raw.author?.name
-      ? [{ id: raw.author.channel_id, name: String(raw.author.name) }]
-      : undefined;
+  const flexSubtitle = raw.flex_columns?.[1]?.title?.toString?.();
+  const rawSubtitle = raw.subtitle?.toString?.();
+
+  let artists: { id?: string; name: string }[] | undefined;
+  if (Array.isArray(raw.artists) && raw.artists.length > 0) {
+    artists = raw.artists.map((a: any) => ({ id: a.channel_id || a.id, name: String(a.name || '') }));
+  } else if (Array.isArray(raw.authors) && raw.authors.length > 0) {
+    artists = raw.authors.map((a: any) => ({ id: a.channel_id || a.id, name: String(a.name || '') }));
+  } else if (raw.author?.name) {
+    artists = [{ id: raw.author.channel_id, name: String(raw.author.name) }];
+  } else {
+    artists = parseArtistsFromText(rawSubtitle || flexSubtitle);
+  }
 
   const durationText = raw.duration?.text ? String(raw.duration.text) : undefined;
   const durationSec =
@@ -98,12 +124,17 @@ function normalizeItem(raw: any): NormalizedItem | null {
   else if (itemType === 'artist' || id.startsWith('UC')) type = 'artist';
   else if (itemType === 'playlist' || id.startsWith('VL') || id.startsWith('PL')) type = 'playlist';
 
+  const subtitle =
+    rawSubtitle ||
+    (artists && artists.length > 0 ? artists.map((a) => a.name).join(', ') : undefined) ||
+    flexSubtitle;
+
   return {
     type,
     id,
     videoId,
     title: title || 'Untitled',
-    subtitle: raw.subtitle?.toString?.() || artists?.map((a: any) => a.name).join(', '),
+    subtitle,
     artists,
     album: raw.album ? { id: raw.album.id, name: String(raw.album.name || '') } : undefined,
     durationSec,
