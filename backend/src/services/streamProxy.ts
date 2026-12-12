@@ -1,4 +1,4 @@
-import { getInnertube } from './innertube.js';
+import { getActivePoToken, getInnertube } from './innertube.js';
 import type { LyricLine } from '../types.js';
 
 export interface ResolvedStream {
@@ -28,6 +28,10 @@ function extractExpiryMs(url: string): number {
     // Ignore malformed URL
   }
   return Date.now() + 30 * 60 * 1000;
+}
+
+export function clearStreamCache(): void {
+  streamCache.clear();
 }
 
 export async function resolveAudioStream(
@@ -63,7 +67,11 @@ export async function resolveAudioStream(
         ? sorted[Math.floor(sorted.length / 2)]
         : sorted[0];
 
-  const url = await format.decipher(yt.session.player);
+  let url = await format.decipher(yt.session.player);
+  const pot = getActivePoToken();
+  if (url && pot && !url.includes('pot=')) {
+    url += `&pot=${encodeURIComponent(pot)}`;
+  }
 
   if (!url) {
     throw new Error(`Unable to resolve audio stream URL for ${videoId}`);

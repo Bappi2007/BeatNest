@@ -1,18 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import { Readable } from 'node:stream';
+import { buildURL, getHeaders } from 'bgutils-js/utils';
 import {
   getAlbumDetails,
   getArtistDetails,
   getExploreFeed,
   getHomeFeed,
   getPlaylistDetails,
+  getPoTokenChallenge,
   getSearchSuggestions,
   getUpNextQueue,
   isYouTubeAuthenticated,
   searchMusic,
+  setPoTokenSession,
   setYouTubeCookie,
 } from '../services/innertube.js';
-import { getTrackLyrics, resolveAudioStream } from '../services/streamProxy.js';
+import { clearStreamCache, getTrackLyrics, resolveAudioStream } from '../services/streamProxy.js';
 import {
   addTrackToPlaylist,
   createPlaylist,
@@ -61,6 +64,35 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     await setYouTubeCookie(null);
     setSetting('youtube_cookie', null);
     return { ok: true, youtubeConnected: false };
+  });
+
+  // Browser-assisted BotGuard PO Token endpoints
+  app.get('/api/potoken/challenge', async () => {
+    return getPoTokenChallenge();
+  });
+
+  app.post('/api/potoken/generate-it', async (req, reply) => {
+    const body = (req.body || {}) as { botguardResponse?: string };
+    if (!body.botguardResponse) {
+      return reply.code(400).send({ error: 'botguardResponse is required' });
+    }
+    const res = await fetch(buildURL('GenerateIT', true), {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(['O43z0dpjhgX20SCx4KAo', body.botguardResponse]),
+    });
+    const data = await res.json();
+    return data;
+  });
+
+  app.post('/api/potoken/save', async (req, reply) => {
+    const body = (req.body || {}) as { poToken?: string; visitorData?: string };
+    if (!body.poToken) {
+      return reply.code(400).send({ error: 'poToken is required' });
+    }
+    await setPoTokenSession(body.poToken, body.visitorData);
+    clearStreamCache();
+    return { ok: true };
   });
 
   // Browse & Search
@@ -138,46 +170,46 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     const { quality } = req.query as { quality?: 'high' | 'medium' | 'low' };
     const resolved = await resolveAudioStream(videoId, quality || 'high');
 
-    const CHUNK_SIZE = 512 * 1024; // 512 KB bounded chunks avoid YouTube googlevideo 403 on open-ended ranges
-    const totalLength = resolved.contentLength;
+    const CHUNK_SIZE = 512 * 1024;
+    let totalLength = resolved.contentLength;
     const baseHeaders: Record<string, string> = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     };
 
     const rangeHeader = req.headers.range;
-    if (rangeHeader) {
-      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
-      const start = match ? Number(match[1]) : 0;
-      const requestedEnd = match && match[2] ? Number(match[2]) : undefined;
-      let end = requestedEnd !== undefined ? Math.min(requestedEnd, start + CHUNK_SIZE - 1) : start + CHUNK_SIZE - 1;
-      if (totalLength && end >= totalLength) {
-        end = totalLength - 1;
-      }
+    const match = rangeHeader ? /bytes=(\d+)-(\d*)/.exec(rangeHeader) : null;
+    const start = match ? Number(match[1]) : 0;
+    const requestedEnd = match && match[2] ? Number(match[2]) : undefined;
 
-      const upstream = await fetch(resolved.url, {
-        headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
-      });
-      if (!upstream.ok && upstream.status !== 206) {
-        return reply.code(upstream.status).send({ error: 'Upstream stream error' });
-      }
+    // Probe first chunk so we know exact totalLength & upstream status before committing headers
+    const firstChunkEnd =
+      totalLength !== undefined
+        ? Math.min(start + CHUNK_SIZE - 1, totalLength - 1, requestedEnd ?? totalLength - 1)
+        : Math.min(start + CHUNK_SIZE - 1, requestedEnd ?? start + CHUNK_SIZE - 1);
 
-      reply.code(206);
-      reply.header('content-type', upstream.headers.get('content-type') || resolved.mimeType);
-      reply.header('accept-ranges', 'bytes');
-      reply.header('cache-control', 'no-store');
-      const contentRange = upstream.headers.get('content-range');
-      if (contentRange) reply.header('content-range', contentRange);
-      const contentLength = upstream.headers.get('content-length');
-      if (contentLength) reply.header('content-length', contentLength);
-
-      if (!upstream.body) {
-        return reply.code(502).send({ error: 'Empty upstream stream' });
-      }
-      return reply.send(Readable.fromWeb(upstream.body as any));
+    const firstRes = await fetch(resolved.url, {
+      headers: { ...baseHeaders, Range: `bytes=${start}-${firstChunkEnd}` },
+    });
+    if (!firstRes.ok && firstRes.status !== 206) {
+      return reply.code(firstRes.status).send({ error: 'Upstream stream error' });
     }
 
-    // No Range header from browser: stream sequentially in 512 KB chunks as 200 OK
+    const cr = firstRes.headers.get('content-range');
+    if (cr) {
+      const totalMatch = /\/(\d+)$/.exec(cr);
+      if (totalMatch) totalLength = Number(totalMatch[1]);
+    }
+
+    const finalEnd =
+      requestedEnd !== undefined
+        ? Math.min(requestedEnd, (totalLength ?? requestedEnd + 1) - 1)
+        : totalLength !== undefined
+          ? totalLength - 1
+          : firstChunkEnd;
+
+    const firstBuf = Buffer.from(await firstRes.arrayBuffer());
+
     const stream = new Readable({ read() {} });
     let closed = false;
     req.raw.on('close', () => {
@@ -185,29 +217,36 @@ export async function registerMusicRoutes(app: FastifyInstance) {
       stream.destroy();
     });
 
-    reply.code(200);
-    reply.header('content-type', resolved.mimeType);
-    reply.header('accept-ranges', 'bytes');
-    reply.header('cache-control', 'no-store');
-    if (totalLength) {
-      reply.header('content-length', String(totalLength));
+    if (rangeHeader) {
+      reply.code(206);
+      if (totalLength !== undefined) {
+        reply.header('content-range', `bytes ${start}-${finalEnd}/${totalLength}`);
+        reply.header('content-length', String(finalEnd - start + 1));
+      }
+    } else {
+      reply.code(200);
+      if (totalLength !== undefined) {
+        reply.header('content-length', String(totalLength));
+      }
     }
 
+    reply.header('content-type', firstRes.headers.get('content-type') || resolved.mimeType);
+    reply.header('accept-ranges', 'bytes');
+    reply.header('cache-control', 'no-store');
+
+    // Push first chunk immediately, then stream remaining chunks continuously
     (async () => {
       try {
-        let offset = 0;
-        let knownTotal = totalLength;
-        while (!closed && (knownTotal === undefined || offset < knownTotal)) {
-          const end = knownTotal !== undefined ? Math.min(offset + CHUNK_SIZE - 1, knownTotal - 1) : offset + CHUNK_SIZE - 1;
+        if (!closed && firstBuf.length > 0) {
+          stream.push(firstBuf);
+        }
+        let offset = start + firstBuf.length;
+        while (!closed && offset <= finalEnd) {
+          const chunkEnd = Math.min(offset + CHUNK_SIZE - 1, finalEnd);
           const res = await fetch(resolved.url, {
-            headers: { ...baseHeaders, Range: `bytes=${offset}-${end}` },
+            headers: { ...baseHeaders, Range: `bytes=${offset}-${chunkEnd}` },
           });
           if (!res.ok && res.status !== 206) break;
-          const cr = res.headers.get('content-range');
-          if (cr) {
-            const totalMatch = /\/(\d+)$/.exec(cr);
-            if (totalMatch) knownTotal = Number(totalMatch[1]);
-          }
           const buf = Buffer.from(await res.arrayBuffer());
           if (buf.length === 0 || closed) break;
           stream.push(buf);

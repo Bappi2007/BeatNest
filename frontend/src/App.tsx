@@ -8,6 +8,7 @@ import { LibraryPage } from './pages/LibraryPage';
 import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { useSettingsStore } from './store/settingsStore';
+import { initBrowserPoToken } from './utils/poToken';
 
 export function App() {
   const theme = useSettingsStore((s) => s.theme);
@@ -15,6 +16,10 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    initBrowserPoToken();
+  }, []);
 
   return (
     <BrowserRouter>

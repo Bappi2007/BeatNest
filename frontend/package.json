@@ -9,6 +9,7 @@
     "preview": "vite preview --port 3000 --host"
   },
   "dependencies": {
+    "bgutils-js": "^4.0.3",
     "lucide-react": "^0.479.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

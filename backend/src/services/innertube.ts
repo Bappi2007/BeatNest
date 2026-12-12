@@ -17,12 +17,16 @@ Platform.shim.eval = async (data: any, env: Record<string, any>) => {
 
 let ytInstance: Innertube | null = null;
 let activeCookie: string | null = null;
+let activePoToken: string | null = null;
+let activeVisitorData: string | null = null;
 
 export async function getInnertube(): Promise<Innertube> {
   if (!ytInstance) {
     ytInstance = await Innertube.create({
       cache: new UniversalCache(false),
       cookie: activeCookie || undefined,
+      po_token: activePoToken || undefined,
+      visitor_data: activeVisitorData || undefined,
     });
   }
   return ytInstance;
@@ -33,7 +37,47 @@ export async function setYouTubeCookie(cookie: string | null): Promise<void> {
   ytInstance = await Innertube.create({
     cache: new UniversalCache(false),
     cookie: activeCookie || undefined,
+    po_token: activePoToken || undefined,
+    visitor_data: activeVisitorData || undefined,
   });
+}
+
+export async function setPoTokenSession(poToken: string, visitorData?: string): Promise<void> {
+  activePoToken = poToken;
+  if (visitorData) activeVisitorData = visitorData;
+  ytInstance = await Innertube.create({
+    cache: new UniversalCache(false),
+    cookie: activeCookie || undefined,
+    po_token: activePoToken,
+    visitor_data: activeVisitorData || undefined,
+  });
+}
+
+export function getActivePoToken(): string | null {
+  return activePoToken;
+}
+
+export async function getPoTokenChallenge() {
+  const yt = await getInnertube();
+  const visitorData = yt.session.context.client.visitorData || '';
+  const challenge = await yt.getAttestationChallenge('ENGAGEMENT_TYPE_UNBOUND');
+  const bg = (challenge as any).bg_challenge;
+  if (!bg) throw new Error('BotGuard challenge unavailable');
+
+  let interpreterJs = bg.interpreter_javascript?.private_do_not_access_or_else_safe_script_wrapped_value || '';
+  if (!interpreterJs && bg.interpreter_url?.private_do_not_access_or_else_trusted_resource_url_wrapped_value) {
+    const rawUrl = String(bg.interpreter_url.private_do_not_access_or_else_trusted_resource_url_wrapped_value);
+    const fullUrl = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+    const res = await fetch(fullUrl);
+    interpreterJs = await res.text();
+  }
+
+  return {
+    visitorData,
+    program: String(bg.program),
+    globalName: String(bg.global_name),
+    interpreterJs,
+  };
 }
 
 export function isYouTubeAuthenticated(): boolean {
