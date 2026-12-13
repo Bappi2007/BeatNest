@@ -1,4 +1,5 @@
 import { getActivePoToken, getInnertube } from './innertube.js';
+import { mintPoToken, resetPoToken } from './pot.js';
 import type { LyricLine } from '../types.js';
 
 export interface ResolvedStream {
@@ -30,22 +31,35 @@ function extractExpiryMs(url: string): number {
   return Date.now() + 30 * 60 * 1000;
 }
 
-export function clearStreamCache(): void {
-  streamCache.clear();
+export function clearStreamCache(videoId?: string): void {
+  if (videoId) {
+    for (const key of streamCache.keys()) {
+      if (key.startsWith(`${videoId}:`)) streamCache.delete(key);
+    }
+  } else {
+    streamCache.clear();
+  }
 }
 
 export async function resolveAudioStream(
   videoId: string,
-  quality: 'high' | 'medium' | 'low' = 'high'
+  quality: 'high' | 'medium' | 'low' = 'high',
+  explicitPot?: string
 ): Promise<ResolvedStream> {
   const cacheKey = `${videoId}:${quality}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    if (explicitPot && !cached.url.includes('pot=')) {
+      return { ...cached, url: `${cached.url}&pot=${encodeURIComponent(explicitPot)}` };
+    }
     return cached;
   }
 
   const yt = await getInnertube();
-  const info = await yt.music.getInfo(videoId);
+  let info = await yt.getBasicInfo(videoId, { client: 'YTMUSIC' });
+  if (info.playability_status?.status !== 'OK') {
+    info = await yt.getBasicInfo(videoId, { client: 'MWEB' });
+  }
 
   const adaptive = (info.streaming_data?.adaptive_formats || []).filter(
     (f: any) => f.has_audio && !f.has_video
@@ -60,15 +74,25 @@ export async function resolveAudioStream(
   }
 
   const sorted = [...candidates].sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
+  // Prefer audio/mp4 (AAC) for universal browser compatibility (Chrome, Safari, Firefox) like mymusic
+  const mp4Candidates = sorted.filter((f: any) => String(f.mime_type || '').startsWith('audio/mp4'));
+  const pool = mp4Candidates.length > 0 ? mp4Candidates : sorted;
   const format =
     quality === 'low'
-      ? sorted[sorted.length - 1]
+      ? pool[pool.length - 1]
       : quality === 'medium'
-        ? sorted[Math.floor(sorted.length / 2)]
-        : sorted[0];
+        ? pool[Math.floor(pool.length / 2)]
+        : pool[0];
 
   let url = await format.decipher(yt.session.player);
-  const pot = getActivePoToken();
+  let pot = explicitPot || getActivePoToken();
+  if (!pot) {
+    try {
+      pot = await mintPoToken(videoId);
+    } catch {
+      resetPoToken();
+    }
+  }
   if (url && pot && !url.includes('pot=')) {
     url += `&pot=${encodeURIComponent(pot)}`;
   }
@@ -80,14 +104,21 @@ export async function resolveAudioStream(
   const basic = info.basic_info;
   const thumbs = basic?.thumbnail || [];
   const bestThumb = thumbs[thumbs.length - 1]?.url;
+  const durationSec = typeof basic?.duration === 'number' ? basic.duration : undefined;
+  const estimatedSize =
+    typeof format.content_length === 'number'
+      ? format.content_length
+      : durationSec && format.bitrate
+        ? Math.round((format.bitrate / 8) * durationSec)
+        : undefined;
 
   const resolved: ResolvedStream = {
     videoId,
     url,
-    mimeType: format.mime_type || 'audio/webm',
-    contentLength: typeof format.content_length === 'number' ? format.content_length : undefined,
+    mimeType: String(format.mime_type || 'audio/mp4').split(';')[0],
+    contentLength: estimatedSize,
     bitrate: typeof format.bitrate === 'number' ? format.bitrate : undefined,
-    durationSec: typeof basic?.duration === 'number' ? basic.duration : undefined,
+    durationSec,
     title: basic?.title || 'Unknown Track',
     artist: basic?.author || 'Unknown Artist',
     thumbnail: bestThumb,

@@ -2,12 +2,9 @@ import { BotGuardClient } from 'bgutils-js/botguard';
 import { WebPoMinter } from 'bgutils-js/webpo';
 import { apiFetch } from '../api/client';
 
-let initialized = false;
+let minterPromise: Promise<WebPoMinter | null> | null = null;
 
-export async function initBrowserPoToken(): Promise<void> {
-  if (initialized) return;
-  initialized = true;
-
+async function createMinter(): Promise<WebPoMinter | null> {
   try {
     const challenge = await apiFetch<{
       visitorData: string;
@@ -16,9 +13,8 @@ export async function initBrowserPoToken(): Promise<void> {
       interpreterJs: string;
     }>('/api/potoken/challenge');
 
-    if (!challenge.interpreterJs || !challenge.program || !challenge.visitorData) return;
+    if (!challenge.interpreterJs || !challenge.program) return null;
 
-    // Evaluate BotGuard interpreter in the real browser window
     const script = document.createElement('script');
     script.textContent = challenge.interpreterJs;
     document.head.appendChild(script);
@@ -43,13 +39,37 @@ export async function initBrowserPoToken(): Promise<void> {
       webPoSignalOutput
     );
 
-    const poToken = await minter.mintAsWebsafeString(challenge.visitorData);
-    await apiFetch('/api/potoken/save', {
-      method: 'POST',
-      body: JSON.stringify({ poToken, visitorData: challenge.visitorData }),
-    });
+    if (challenge.visitorData) {
+      const sessionPot = await minter.mintAsWebsafeString(challenge.visitorData);
+      await apiFetch('/api/potoken/save', {
+        method: 'POST',
+        body: JSON.stringify({ poToken: sessionPot, visitorData: challenge.visitorData }),
+      }).catch(() => {});
+    }
+
+    return minter;
   } catch {
-    // Non-fatal: fallback streaming still works for short previews
-    initialized = false;
+    minterPromise = null;
+    return null;
+  }
+}
+
+export function initBrowserPoToken(): Promise<WebPoMinter | null> {
+  if (!minterPromise) {
+    minterPromise = createMinter();
+  }
+  return minterPromise;
+}
+
+export async function mintVideoPoToken(videoId: string): Promise<string | null> {
+  try {
+    const minter = await Promise.race([
+      initBrowserPoToken(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+    ]);
+    if (!minter) return null;
+    return await minter.mintAsWebsafeString(videoId);
+  } catch {
+    return null;
   }
 }

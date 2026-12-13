@@ -1,6 +1,6 @@
 # Metro Web
 
-A self-hosted, browser-based YouTube Music web application inspired by [Metrolist](https://github.com/metrolistgroup/metrolist) and [InnerTubeX](https://github.com/MetrolistGroup/innertubex).
+A self-hosted, browser-based YouTube Music web application inspired by [Metrolist](https://github.com/metrolistgroup/metrolist), powered by [youtubei.js](https://github.com/LuanRT/YouTube.js) and the streaming/PO-token architecture from [mymusic](https://github.com/mynkpdr/mymusic).
 
 Designed to run anywhere:
 - **On your laptop:** Run `npm start` and open `http://localhost:3000` in any browser.

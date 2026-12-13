@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { api, getArtworkUrl, getStreamUrl, type Track } from '../api/client';
 import { applyDynamicColorFromImage } from '../theme/dynamicColor';
 import { useSettingsStore } from './settingsStore';
+import { mintVideoPoToken } from '../utils/poToken';
 
 interface PlayerState {
   audio: HTMLAudioElement | null;
@@ -87,7 +88,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ audio });
   },
 
-  playTrack: (track, newQueue) => {
+  playTrack: async (track, newQueue) => {
     get().initAudio();
     const audio = get().audio!;
     let queue = newQueue && newQueue.length > 0 ? [...newQueue] : [...get().queue];
@@ -96,9 +97,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue = [track, ...queue];
       idx = 0;
     }
-
-    audio.src = getStreamUrl(track.videoId);
-    audio.play().catch(() => {});
 
     set({
       currentTrack: track,
@@ -118,6 +116,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
 
     api.recordHistory(track, 0).catch(() => {});
+
+    // Mint videoId-bound PO token in the browser before loading <audio> so stream never hits 403
+    const pot = await mintVideoPoToken(track.videoId);
+    if (get().currentTrack?.videoId !== track.videoId) return;
+
+    audio.src = getStreamUrl(track.videoId, pot);
+    audio.play().catch(() => {});
 
     // Auto-populate Up Next if playing a single track
     if (queue.length <= 1) {

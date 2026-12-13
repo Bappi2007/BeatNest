@@ -11,10 +11,12 @@ import {
   getSearchSuggestions,
   getUpNextQueue,
   isYouTubeAuthenticated,
+  renewInnertubeSession,
   searchMusic,
   setPoTokenSession,
   setYouTubeCookie,
 } from '../services/innertube.js';
+import { resetPoToken } from '../services/pot.js';
 import { clearStreamCache, getTrackLyrics, resolveAudioStream } from '../services/streamProxy.js';
 import {
   addTrackToPlaylist,
@@ -167,98 +169,65 @@ export async function registerMusicRoutes(app: FastifyInstance) {
 
   app.get('/api/stream/:videoId', async (req, reply) => {
     const { videoId } = req.params as { videoId: string };
-    const { quality } = req.query as { quality?: 'high' | 'medium' | 'low' };
-    const resolved = await resolveAudioStream(videoId, quality || 'high');
+    const { quality, pot } = req.query as { quality?: 'high' | 'medium' | 'low'; pot?: string };
 
-    const CHUNK_SIZE = 512 * 1024;
-    let totalLength = resolved.contentLength;
-    const baseHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    };
+    const CHUNK_SIZE = pot ? 4 * 1024 * 1024 : 512 * 1024;
+    const match = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    const start = match?.[1] ? Number(match[1]) : 0;
+    const requestedEnd = match?.[2] ? Number(match[2]) : undefined;
 
-    const rangeHeader = req.headers.range;
-    const match = rangeHeader ? /bytes=(\d+)-(\d*)/.exec(rangeHeader) : null;
-    const start = match ? Number(match[1]) : 0;
-    const requestedEnd = match && match[2] ? Number(match[2]) : undefined;
+    let resolved: Awaited<ReturnType<typeof resolveAudioStream>> | null = null;
+    let upstream: Response | null = null;
+    let end = 0;
 
-    // Probe first chunk so we know exact totalLength & upstream status before committing headers
-    const firstChunkEnd =
-      totalLength !== undefined
-        ? Math.min(start + CHUNK_SIZE - 1, totalLength - 1, requestedEnd ?? totalLength - 1)
-        : Math.min(start + CHUNK_SIZE - 1, requestedEnd ?? start + CHUNK_SIZE - 1);
-
-    const firstRes = await fetch(resolved.url, {
-      headers: { ...baseHeaders, Range: `bytes=${start}-${firstChunkEnd}` },
-    });
-    if (!firstRes.ok && firstRes.status !== 206) {
-      return reply.code(firstRes.status).send({ error: 'Upstream stream error' });
-    }
-
-    const cr = firstRes.headers.get('content-range');
-    if (cr) {
-      const totalMatch = /\/(\d+)$/.exec(cr);
-      if (totalMatch) totalLength = Number(totalMatch[1]);
-    }
-
-    const finalEnd =
-      requestedEnd !== undefined
-        ? Math.min(requestedEnd, (totalLength ?? requestedEnd + 1) - 1)
-        : totalLength !== undefined
-          ? totalLength - 1
-          : firstChunkEnd;
-
-    const firstBuf = Buffer.from(await firstRes.arrayBuffer());
-
-    const stream = new Readable({ read() {} });
-    let closed = false;
-    req.raw.on('close', () => {
-      closed = true;
-      stream.destroy();
-    });
-
-    if (rangeHeader) {
-      reply.code(206);
-      if (totalLength !== undefined) {
-        reply.header('content-range', `bytes ${start}-${finalEnd}/${totalLength}`);
-        reply.header('content-length', String(finalEnd - start + 1));
-      }
-    } else {
-      reply.code(200);
-      if (totalLength !== undefined) {
-        reply.header('content-length', String(totalLength));
+    // mymusic-style retry loop: retry stale URL once, then rebuild session & PO token minter
+    for (let attempt = 1; ; attempt++) {
+      try {
+        resolved = await resolveAudioStream(videoId, quality || 'high', pot);
+        const total = resolved.contentLength;
+        if (total !== undefined && start >= total) {
+          reply.code(416).header('content-range', `bytes */${total}`);
+          return reply.send();
+        }
+        end = Math.min(
+          requestedEnd ?? Infinity,
+          start + CHUNK_SIZE - 1,
+          total !== undefined ? total - 1 : Infinity
+        );
+        upstream = await fetch(resolved.url, {
+          headers: { Range: `bytes=${start}-${end}` },
+        });
+        if (upstream.ok) break;
+        throw new Error(`upstream ${upstream.status}`);
+      } catch (err: any) {
+        clearStreamCache(videoId);
+        if (attempt >= 4) {
+          return reply.code(502).send({ error: err?.message || 'Stream failed' });
+        }
+        if (attempt >= 2) {
+          resetPoToken();
+          await renewInnertubeSession();
+        }
       }
     }
 
-    reply.header('content-type', firstRes.headers.get('content-type') || resolved.mimeType);
+    const total = resolved!.contentLength;
+    const contentRange =
+      upstream!.headers.get('content-range') ||
+      (total !== undefined ? `bytes ${start}-${end}/${total}` : undefined);
+    const contentLength = upstream!.headers.get('content-length') || String(end - start + 1);
+
+    reply.code(206);
+    reply.header('content-type', resolved!.mimeType);
     reply.header('accept-ranges', 'bytes');
+    reply.header('content-length', contentLength);
+    if (contentRange) reply.header('content-range', contentRange);
     reply.header('cache-control', 'no-store');
 
-    // Push first chunk immediately, then stream remaining chunks continuously
-    (async () => {
-      try {
-        if (!closed && firstBuf.length > 0) {
-          stream.push(firstBuf);
-        }
-        let offset = start + firstBuf.length;
-        while (!closed && offset <= finalEnd) {
-          const chunkEnd = Math.min(offset + CHUNK_SIZE - 1, finalEnd);
-          const res = await fetch(resolved.url, {
-            headers: { ...baseHeaders, Range: `bytes=${offset}-${chunkEnd}` },
-          });
-          if (!res.ok && res.status !== 206) break;
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length === 0 || closed) break;
-          stream.push(buf);
-          offset += buf.length;
-        }
-        if (!closed) stream.push(null);
-      } catch (err) {
-        if (!closed) stream.destroy(err as Error);
-      }
-    })();
-
-    return reply.send(stream);
+    if (!upstream!.body) {
+      return reply.code(502).send({ error: 'Empty upstream stream' });
+    }
+    return reply.send(Readable.fromWeb(upstream!.body as any));
   });
 
   app.get('/api/lyrics/:videoId', async (req) => {

@@ -72,10 +72,11 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-export function getStreamUrl(videoId: string): string {
+export function getStreamUrl(videoId: string, pot?: string | null): string {
   const { quality, authToken } = useSettingsStore.getState();
   const params = new URLSearchParams({ quality });
   if (authToken) params.set('token', authToken);
+  if (pot) params.set('pot', pot);
   return `${getApiBase()}/api/stream/${encodeURIComponent(videoId)}?${params.toString()}`;
 }
 
