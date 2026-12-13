@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Clock, Gauge, Heart, Loader2, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
+import { ChevronDown, Clock, Copy, Gauge, Heart, Loader2, Pause, Play, Search, SkipBack, SkipForward, Trash2 } from 'lucide-react';
 import { api, getArtworkUrl, type LyricLine } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
 import { TrackRow } from './TrackRow';
@@ -20,6 +20,7 @@ export function NowPlaying() {
     setNowPlayingOpen,
     playTrack,
     removeFromQueue,
+    showToast,
     togglePlay,
     next,
     prev,
@@ -29,13 +30,30 @@ export function NowPlaying() {
   } = usePlayerStore();
 
   const [tab, setTab] = useState<'queue' | 'lyrics'>('queue');
-  const [lyrics, setLyrics] = useState<{ synced: boolean; lines: LyricLine[] }>({ synced: false, lines: [] });
+  const [lyrics, setLyrics] = useState<{ source?: string; synced: boolean; instrumental?: boolean; lines: LyricLine[]; plain?: string | null }>({ synced: false, lines: [] });
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [showLrcSearch, setShowLrcSearch] = useState(false);
+  const [lrcQuery, setLrcQuery] = useState('');
+  const [lrcResults, setLrcResults] = useState<{ id: number; trackName?: string; artistName?: string; albumName?: string; duration?: number; synced: boolean }[]>([]);
   const [liked, setLiked] = useState(false);
   const activeLyricRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!currentTrack) return;
-    api.lyrics(currentTrack.videoId).then(setLyrics).catch(() => setLyrics({ synced: false, lines: [] }));
+    setLyricsLoading(true);
+    setShowLrcSearch(false);
+    setLrcQuery(`${currentTrack.title} ${currentTrack.artists[0]?.name || ''}`.trim());
+    api
+      .lyrics({
+        videoId: currentTrack.videoId,
+        title: currentTrack.title,
+        artist: currentTrack.artists.map((a) => a.name).join(', '),
+        album: currentTrack.album?.name,
+        duration: duration || currentTrack.durationSec,
+      })
+      .then(setLyrics)
+      .catch(() => setLyrics({ synced: false, lines: [] }))
+      .finally(() => setLyricsLoading(false));
     api.isLiked(currentTrack.videoId).then((r) => setLiked(r.liked)).catch(() => setLiked(false));
   }, [currentTrack?.videoId]);
 
@@ -61,6 +79,28 @@ export function NowPlaying() {
     const nextLiked = !liked;
     setLiked(nextLiked);
     await api.toggleLike(currentTrack.videoId, nextLiked, currentTrack).catch(() => {});
+  };
+
+  const handleSearchLyrics = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lrcQuery.trim()) return;
+    const res = await api.searchLyrics(lrcQuery.trim()).catch(() => ({ results: [] }));
+    setLrcResults(res.results);
+  };
+
+  const handleSelectLrc = async (lrcId: number) => {
+    const updated = await api.selectLyrics(currentTrack.videoId, lrcId).catch(() => null);
+    if (updated) {
+      setLyrics(updated);
+      setShowLrcSearch(false);
+      showToast('Lyrics updated from LRCLIB');
+    }
+  };
+
+  const handleCopyLyrics = () => {
+    const text = lyrics.plain || lyrics.lines.map((l) => l.text).join('\n');
+    if (!text) return;
+    navigator.clipboard.writeText(text).then(() => showToast('Lyrics copied')).catch(() => {});
   };
 
   return (
@@ -189,13 +229,32 @@ export function NowPlaying() {
 
       {/* Right: Up Next & Lyrics */}
       <div style={{ display: 'flex', flexDirection: 'column', background: 'var(--md-glass)', backdropFilter: 'blur(18px)', border: '1px solid var(--md-border)', borderRadius: 20, padding: '1rem', overflow: 'hidden', maxHeight: '76vh' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-          <button type="button" className={`pill-btn ${tab === 'queue' ? '' : 'secondary'}`} onClick={() => setTab('queue')}>
-            Up Next ({queue.length})
-          </button>
-          <button type="button" className={`pill-btn ${tab === 'lyrics' ? '' : 'secondary'}`} onClick={() => setTab('lyrics')}>
-            Lyrics
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button type="button" className={`pill-btn ${tab === 'queue' ? '' : 'secondary'}`} onClick={() => setTab('queue')}>
+              Up Next ({queue.length})
+            </button>
+            <button type="button" className={`pill-btn ${tab === 'lyrics' ? '' : 'secondary'}`} onClick={() => setTab('lyrics')}>
+              Lyrics
+            </button>
+          </div>
+          {tab === 'lyrics' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              {lyrics.source && lyrics.source !== 'none' && (
+                <span style={{ fontSize: '0.75rem', color: 'var(--md-text-muted)', padding: '0.25rem 0.6rem', borderRadius: 9999, background: 'var(--md-surface-container)' }}>
+                  {lyrics.synced ? 'Synced' : 'Plain'} · {lyrics.source === 'lrclib' ? 'LRCLIB' : 'YouTube Music'}
+                </span>
+              )}
+              {lyrics.lines.length > 0 && (
+                <button type="button" className="shelf-scroll-btn" title="Copy lyrics" aria-label="Copy lyrics" onClick={handleCopyLyrics}>
+                  <Copy size={14} />
+                </button>
+              )}
+              <button type="button" className="shelf-scroll-btn" title="Search LRCLIB lyrics" aria-label="Search LRCLIB lyrics" onClick={() => setShowLrcSearch(!showLrcSearch)}>
+                <Search size={14} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto' }}>
@@ -218,8 +277,46 @@ export function NowPlaying() {
                 )}
               </div>
             ))
+          ) : showLrcSearch ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.25rem' }}>
+              <form onSubmit={handleSearchLyrics} style={{ display: 'flex', gap: '0.5rem' }}>
+                <input
+                  value={lrcQuery}
+                  onChange={(e) => setLrcQuery(e.target.value)}
+                  placeholder="Search song or artist on LRCLIB..."
+                  style={{ flex: 1, padding: '0.45rem 0.8rem', borderRadius: 9999, background: 'var(--md-surface-container)', border: '1px solid var(--md-border)', fontSize: '0.88rem' }}
+                />
+                <button type="submit" className="pill-btn">Search</button>
+              </form>
+              {lrcResults.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectLrc(item.id)}
+                  className="track-row"
+                  style={{ textAlign: 'left', width: '100%', justifyContent: 'space-between' }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.trackName}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--md-text-muted)' }}>
+                      {item.artistName}{item.albumName ? ` · ${item.albumName}` : ''}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: 9999, background: item.synced ? 'var(--md-primary-container)' : 'var(--md-surface-high)' }}>
+                    {item.synced ? 'Synced' : 'Plain'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : lyricsLoading ? (
+            <p style={{ color: 'var(--md-text-muted)', padding: '1rem' }}>Fetching lyrics from LRCLIB...</p>
           ) : lyrics.lines.length === 0 ? (
-            <p style={{ color: 'var(--md-text-muted)', padding: '1rem' }}>No lyrics available for this track.</p>
+            <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'flex-start' }}>
+              <p style={{ color: 'var(--md-text-muted)' }}>No lyrics found automatically for this track.</p>
+              <button type="button" className="pill-btn secondary" onClick={() => setShowLrcSearch(true)}>
+                <Search size={14} /> Search LRCLIB Manually
+              </button>
+            </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', padding: '0.75rem' }}>
               {lyrics.lines.map((line, i) => {

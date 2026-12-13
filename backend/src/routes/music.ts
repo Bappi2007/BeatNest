@@ -16,6 +16,7 @@ import {
   setPoTokenSession,
   setYouTubeCookie,
 } from '../services/innertube.js';
+import { getLrcLibById, searchLrcLib } from '../services/lrclib.js';
 import { resetPoToken } from '../services/pot.js';
 import { clearStreamCache, getTrackLyrics, resolveAudioStream } from '../services/streamProxy.js';
 import {
@@ -31,6 +32,7 @@ import {
   listPlaylists,
   recordHistory,
   removeTrackFromPlaylist,
+  saveCachedLyrics,
   setLikedSong,
   setSetting,
 } from '../services/database.js';
@@ -174,7 +176,7 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     const { videoId } = req.params as { videoId: string };
     const { quality, pot } = req.query as { quality?: 'high' | 'medium' | 'low'; pot?: string };
 
-    const CHUNK_SIZE = pot ? 4 * 1024 * 1024 : 512 * 1024;
+    const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB crosses the 1 MB gate immediately so bad sessions are renewed before playback starts
     const match = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
     const start = match?.[1] ? Number(match[1]) : 0;
     const requestedEnd = match?.[2] ? Number(match[2]) : undefined;
@@ -183,10 +185,12 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     let upstream: Response | null = null;
     let end = 0;
 
-    // mymusic-style retry loop: retry stale URL once, then rebuild session & PO token minter
+    // mymusic-style retry loop: retry stale URL once, then rebuild session & PO token minter up to 6 attempts
     for (let attempt = 1; ; attempt++) {
       try {
-        resolved = await resolveAudioStream(videoId, quality || 'high', pot);
+        // Ignore a potentially bad client-supplied pot on retry and let pot.ts mint a fresh one
+        const potToUse = attempt === 1 ? pot : undefined;
+        resolved = await resolveAudioStream(videoId, quality || 'high', potToUse);
         const total = resolved.contentLength;
         if (total !== undefined && start >= total) {
           reply.code(416).header('content-range', `bytes */${total}`);
@@ -204,13 +208,11 @@ export async function registerMusicRoutes(app: FastifyInstance) {
         throw new Error(`upstream ${upstream.status}`);
       } catch (err: any) {
         clearStreamCache(videoId);
-        if (attempt >= 4) {
+        if (attempt >= 8) {
           return reply.code(502).send({ error: err?.message || 'Stream failed' });
         }
-        if (attempt >= 2) {
-          resetPoToken();
-          await renewInnertubeSession();
-        }
+        resetPoToken();
+        await renewInnertubeSession();
       }
     }
 
@@ -233,9 +235,49 @@ export async function registerMusicRoutes(app: FastifyInstance) {
     return reply.send(Readable.fromWeb(upstream!.body as any));
   });
 
+  app.get('/api/lyrics/search', async (req) => {
+    const { q } = req.query as { q?: string };
+    if (!q || !q.trim()) return { results: [] };
+    const results = await searchLrcLib(q.trim());
+    return {
+      results: results.map((r) => ({
+        id: r.id,
+        trackName: r.trackName,
+        artistName: r.artistName,
+        albumName: r.albumName,
+        duration: r.duration,
+        synced: Boolean(r.syncedLyrics),
+        instrumental: Boolean(r.instrumental),
+      })),
+    };
+  });
+
+  app.post('/api/lyrics/:videoId/select', async (req, reply) => {
+    const { videoId } = req.params as { videoId: string };
+    const body = (req.body || {}) as { lrcId?: number };
+    if (!body.lrcId) return reply.code(400).send({ error: 'lrcId is required' });
+    const result = await getLrcLibById(body.lrcId);
+    if (!result) return reply.code(404).send({ error: 'Lyrics entry not found' });
+    saveCachedLyrics(videoId, result);
+    return result;
+  });
+
   app.get('/api/lyrics/:videoId', async (req) => {
     const { videoId } = req.params as { videoId: string };
-    return getTrackLyrics(videoId);
+    const { title, artist, album, duration, refresh } = req.query as {
+      title?: string;
+      artist?: string;
+      album?: string;
+      duration?: string;
+      refresh?: string;
+    };
+    return getTrackLyrics(videoId, {
+      title,
+      artist,
+      album,
+      durationSec: duration ? Number(duration) : undefined,
+      refresh: refresh === '1',
+    });
   });
 
   app.get('/api/artwork', async (req, reply) => {

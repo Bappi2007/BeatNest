@@ -1,4 +1,6 @@
-import { getActivePoToken, getInnertube } from './innertube.js';
+import { getInnertube } from './innertube.js';
+import { getFromLrcLib, type LyricsResult } from './lrclib.js';
+import { getCachedLyrics, saveCachedLyrics } from './database.js';
 import { mintPoToken, resetPoToken } from './pot.js';
 import type { LyricLine } from '../types.js';
 
@@ -85,7 +87,8 @@ export async function resolveAudioStream(
         : pool[0];
 
   let url = await format.decipher(yt.session.player);
-  let pot = explicitPot || getActivePoToken();
+  // googlevideo requires a videoId-bound PO token; never reuse a visitorData-only token here
+  let pot = explicitPot;
   if (!pot) {
     try {
       pot = await mintPoToken(videoId);
@@ -129,17 +132,11 @@ export async function resolveAudioStream(
   return resolved;
 }
 
-export async function getTrackLyrics(videoId: string): Promise<{
-  synced: boolean;
-  lines: LyricLine[];
-  plain: string | null;
-}> {
+async function getYouTubeLyrics(videoId: string): Promise<LyricsResult | null> {
   const yt = await getInnertube();
   try {
     const lyrics = await yt.music.getLyrics(videoId);
-    if (!lyrics) {
-      return { synced: false, lines: [], plain: null };
-    }
+    if (!lyrics) return null;
 
     const rawLines = (lyrics as any).lines;
     if (Array.isArray(rawLines) && rawLines.length > 0) {
@@ -148,7 +145,9 @@ export async function getTrackLyrics(videoId: string): Promise<{
         text: String(line.text || ''),
       }));
       return {
+        source: 'ytmusic',
         synced: lines.some((l) => typeof l.timeMs === 'number'),
+        instrumental: false,
         lines,
         plain: lines.map((l) => l.text).join('\n'),
       };
@@ -157,14 +156,54 @@ export async function getTrackLyrics(videoId: string): Promise<{
     const plainText = (lyrics as any).description?.toString?.() || null;
     if (plainText) {
       return {
+        source: 'ytmusic',
         synced: false,
+        instrumental: false,
         lines: plainText.split('\n').map((text: string) => ({ text })),
         plain: plainText,
       };
     }
   } catch {
-    // Lyrics are unavailable for many tracks; return empty cleanly
+    // Lyrics unavailable on YouTube Music
+  }
+  return null;
+}
+
+export async function getTrackLyrics(
+  videoId: string,
+  meta?: { title?: string; artist?: string; album?: string; durationSec?: number; refresh?: boolean }
+): Promise<LyricsResult> {
+  if (!meta?.refresh) {
+    const cached = getCachedLyrics(videoId);
+    if (cached && (cached.lines.length > 0 || cached.instrumental)) {
+      return cached;
+    }
   }
 
-  return { synced: false, lines: [], plain: null };
+  let lrcResult: LyricsResult | null = null;
+  if (meta?.title && meta?.artist) {
+    lrcResult = await getFromLrcLib({
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      durationSec: meta.durationSec,
+    });
+  }
+
+  if (lrcResult && (lrcResult.synced || lrcResult.instrumental)) {
+    saveCachedLyrics(videoId, lrcResult);
+    return lrcResult;
+  }
+
+  const ytResult = await getYouTubeLyrics(videoId);
+  if (ytResult && ytResult.synced) {
+    saveCachedLyrics(videoId, ytResult);
+    return ytResult;
+  }
+
+  const best = lrcResult || ytResult || { source: 'none' as const, synced: false, instrumental: false, lines: [], plain: null };
+  if (best.lines.length > 0 || best.instrumental) {
+    saveCachedLyrics(videoId, best);
+  }
+  return best;
 }

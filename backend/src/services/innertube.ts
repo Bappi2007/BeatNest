@@ -41,13 +41,13 @@ export async function setYouTubeCookie(cookie: string | null): Promise<void> {
   });
 }
 
-export async function setPoTokenSession(poToken: string, visitorData?: string): Promise<void> {
+export async function setPoTokenSession(poToken: string | null, visitorData?: string): Promise<void> {
   activePoToken = poToken;
   if (visitorData) activeVisitorData = visitorData;
   ytInstance = await Innertube.create({
     cache: new UniversalCache(false),
     cookie: activeCookie || undefined,
-    po_token: activePoToken,
+    po_token: activePoToken || undefined,
     visitor_data: activeVisitorData || undefined,
   });
 }

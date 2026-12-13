@@ -56,6 +56,16 @@ export function getDb(): DatabaseSync {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS lyrics_cache (
+        video_id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        synced INTEGER DEFAULT 0,
+        instrumental INTEGER DEFAULT 0,
+        lines_json TEXT NOT NULL,
+        plain TEXT,
+        updated_at INTEGER NOT NULL
+      );
     `);
   }
   return db;
@@ -278,4 +288,36 @@ export function importBackup(data: {
     }
   }
   return { importedSongs, importedPlaylists };
+}
+
+export function getCachedLyrics(videoId: string) {
+  const row = getDb().prepare('SELECT * FROM lyrics_cache WHERE video_id = ?').get(videoId) as any;
+  if (!row) return null;
+  return {
+    source: row.source as 'lrclib' | 'ytmusic' | 'none',
+    synced: Boolean(row.synced),
+    instrumental: Boolean(row.instrumental),
+    lines: JSON.parse(row.lines_json || '[]'),
+    plain: row.plain ?? null,
+  };
+}
+
+export function saveCachedLyrics(
+  videoId: string,
+  data: { source: string; synced: boolean; instrumental: boolean; lines: any[]; plain: string | null }
+) {
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO lyrics_cache (video_id, source, synced, instrumental, lines_json, plain, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      videoId,
+      data.source,
+      data.synced ? 1 : 0,
+      data.instrumental ? 1 : 0,
+      JSON.stringify(data.lines || []),
+      data.plain ?? null,
+      Date.now()
+    );
 }

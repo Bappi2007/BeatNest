@@ -57,7 +57,8 @@ function getAuthHeaders(): Record<string, string> {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBase()}${path}`, {
+  const url = `${getApiBase()}${path}`;
+  const res = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -68,6 +69,10 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
     throw new Error(text || `Request failed (${res.status})`);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`Backend at ${getApiBase()} returned non-JSON (${contentType || 'unknown'}). Check VITE_API_URL or Settings -> Backend API URL.`);
   }
   return res.json() as Promise<T>;
 }
@@ -128,10 +133,37 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ videoId }),
     }),
-  lyrics: (videoId: string) =>
-    apiFetch<{ synced: boolean; lines: LyricLine[]; plain: string | null }>(
-      `/api/lyrics/${encodeURIComponent(videoId)}`
-    ),
+  lyrics: (track: { videoId: string; title?: string; artist?: string; album?: string; duration?: number; refresh?: boolean }) => {
+    const params = new URLSearchParams();
+    if (track.title) params.set('title', track.title);
+    if (track.artist) params.set('artist', track.artist);
+    if (track.album) params.set('album', track.album);
+    if (track.duration) params.set('duration', String(Math.round(track.duration)));
+    if (track.refresh) params.set('refresh', '1');
+    const qs = params.toString();
+    return apiFetch<{
+      source: 'lrclib' | 'ytmusic' | 'none';
+      synced: boolean;
+      instrumental?: boolean;
+      lines: LyricLine[];
+      plain: string | null;
+    }>(`/api/lyrics/${encodeURIComponent(track.videoId)}${qs ? `?${qs}` : ''}`);
+  },
+  searchLyrics: (q: string) =>
+    apiFetch<{
+      results: { id: number; trackName?: string; artistName?: string; albumName?: string; duration?: number; synced: boolean; instrumental: boolean }[];
+    }>(`/api/lyrics/search?q=${encodeURIComponent(q)}`),
+  selectLyrics: (videoId: string, lrcId: number) =>
+    apiFetch<{
+      source: 'lrclib' | 'ytmusic' | 'none';
+      synced: boolean;
+      instrumental?: boolean;
+      lines: LyricLine[];
+      plain: string | null;
+    }>(`/api/lyrics/${encodeURIComponent(videoId)}/select`, {
+      method: 'POST',
+      body: JSON.stringify({ lrcId }),
+    }),
   likedSongs: () => apiFetch<{ songs: Track[] }>('/api/library/songs'),
   isLiked: (videoId: string) =>
     apiFetch<{ liked: boolean }>(`/api/library/songs/${encodeURIComponent(videoId)}/liked`),
