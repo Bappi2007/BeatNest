@@ -1,4 +1,4 @@
-import { useSettingsStore } from '../store/settingsStore';
+import { getDefaultApiUrl, useSettingsStore } from '../store/settingsStore';
 
 export interface Thumbnail {
   url: string;
@@ -48,7 +48,7 @@ export interface LyricLine {
 
 export function getApiBase(): string {
   const storeUrl = useSettingsStore.getState().apiUrl;
-  return (storeUrl || import.meta.env.VITE_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
+  return (storeUrl || getDefaultApiUrl()).replace(/\/+$/, '');
 }
 
 function getAuthHeaders(): Record<string, string> {

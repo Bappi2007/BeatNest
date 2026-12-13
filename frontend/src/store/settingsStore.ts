@@ -18,13 +18,21 @@ interface SettingsState {
   setListenBrainzToken: (token: string) => void;
 }
 
+export function getDefaultApiUrl(): string {
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
+  if (typeof window !== 'undefined' && window.location.port !== '3000') {
+    return window.location.origin;
+  }
+  return 'http://localhost:3001';
+}
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       theme: 'dark',
       dynamicColor: true,
       quality: 'high',
-      apiUrl: import.meta.env.VITE_API_URL || 'http://localhost:3001',
+      apiUrl: getDefaultApiUrl(),
       authToken: '',
       listenRoom: '',
       listenBrainzToken: '',

@@ -1,39 +1,49 @@
-# Deployment & Hosting Guide
+# Self-Hosting & Deployment Guide
 
-This guide covers all three ways to run **Metro Web**:
-1. **On your Laptop** (`npm start` -> `http://localhost:3000`)
-2. **On a Raspberry Pi 3** (24/7 home server on your residential IP)
-3. **Vercel Frontend + Raspberry Pi 3 Backend** (remote HTTPS access via Cloudflare Tunnel)
+Metro Web is built as a **self-hosted music streaming server** that runs as a single Node.js application on:
+1. **Your PC or Laptop** (`localhost` or home Wi-Fi)
+2. **A Homelab or Raspberry Pi (3/4/5)** (24/7 home server on your residential IP)
+3. **A VPS** (Ubuntu/Debian server behind Caddy/Nginx with HTTPS)
+
+Because `backend` automatically serves the built `frontend/dist` files in production (`npm run start:prod`), you only need **one running process** on one port (`3001`).
 
 ---
 
-## 1. Running on Your Laptop (Windows / macOS / Linux)
+## 1. PC / Laptop (Windows / macOS / Linux)
 
 ### Prerequisites
-* **Node.js 20+** and `npm`
-* *(Only if using Option A1 Ktor + InnerTubeX)* **Java 17+**
+* **Node.js 22.5+ or 24+** and `npm`
 
-### Steps
+### Development Mode (Hot Reload)
 ```bash
-# 1. Install dependencies
 npm install
-
-# 2. Copy environment config
-cp .env.example .env
-
-# 3. Start both backend (port 3001) and frontend (port 3000)
 npm start
 ```
 Open **`http://localhost:3000`** in any browser.
 
+### Single-Port Mode (Share on Home Wi-Fi)
+```bash
+npm install
+npm run build
+npm run start:prod
+```
+Open **`http://localhost:3001`** on your PC, or **`http://<your-pc-lan-ip>:3001`** from your phone on the same Wi-Fi.
+
 ---
 
-## 2. Running on a Raspberry Pi 3 (Home Server)
+## 2. Homelab / Raspberry Pi (Pi 3, 4, 5 or Mini PC)
 
-### Recommended Pi OS Setup
-* Flash **Raspberry Pi OS Lite (64-bit)** (no desktop GUI, saving ~350 MB of RAM on the 1 GB Pi 3).
-* Connect via **Ethernet** instead of 2.4 GHz Wi-Fi if possible for stable streaming.
-* Add a **1 GB swap file** as a safety net for package installs:
+Running on a Raspberry Pi or homelab keeps all YouTube requests on your **home residential IP**, avoiding datacenter IP blocks.
+
+### OS & Runtime Setup
+* On a **1 GB Raspberry Pi 3**, use **Raspberry Pi OS Lite (64-bit)** (headless, no desktop GUI) and connect via **Ethernet** if possible.
+* Install **Node.js 24** and **`pm2`**:
+  ```bash
+  curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+  sudo npm install -g pm2
+  ```
+* *(Raspberry Pi 3 tip)* Add a 1 GB swap file if running `npm run build` directly on the Pi, or build `dist/` on your main PC first:
   ```bash
   sudo dphys-swapfile swapoff
   sudo sed -i 's/CONF_SWAPSIZE=.*/CONF_SWAPSIZE=1024/' /etc/dphys-swapfile
@@ -41,73 +51,57 @@ Open **`http://localhost:3000`** in any browser.
   sudo dphys-swapfile swapon
   ```
 
-### Install Runtime on the Pi 3
-* **For Node.js Backend (Option A2 — recommended for Pi 3):**
-  ```bash
-  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-  sudo apt-get install -y nodejs
-  sudo npm install -g pm2
-  ```
-* **For Ktor + InnerTubeX Backend (Option A1):**
-  ```bash
-  sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless
-  ```
-  *(Compile the fat JAR on your laptop and `scp` it to the Pi; do not run Gradle on a 1 GB Pi 3.)*
-
-### Run 24/7 with `pm2`
+### Install & Run 24/7 with `pm2`
 ```bash
-cd ~/metro-web/backend
-npm install --omit=dev
+git clone https://github.com/Bappi2007/Metrolist-web.git
+cd Metrolist-web
+npm install
+npm run build
 
-# Start and auto-restart on crash/reboot
-pm2 start npm --name "metro-backend" -- start
+# Start Metro Web on port 3001 and auto-start on reboot
+pm2 start npm --name "metro-web" -- run start:prod
+pm2 save
+pm2 startup
+```
+Open **`http://<pi-local-ip>:3001`** from any browser on your network (or install it as a PWA on your phone).
+
+### Optional: Remote Access Outside Home (Cloudflare Tunnel)
+Expose your homelab/Pi over HTTPS without opening any router ports:
+```bash
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb -o cloudflared.deb
+sudo dpkg -i cloudflared.deb
+
+# Quick test URL
+cloudflared tunnel --url http://localhost:3001
+```
+*(Set `APP_AUTH_TOKEN=<strong-password>` in `.env` before exposing your server publicly, and enter that token once in **Settings -> App Access Token**.)*
+
+---
+
+## 3. VPS (Ubuntu / Debian)
+
+### Run the App with `pm2`
+```bash
+git clone https://github.com/Bappi2007/Metrolist-web.git
+cd Metrolist-web
+npm install
+npm run build
+
+# Set a password if exposing on a public domain
+echo "PORT=3001" > .env
+echo "APP_AUTH_TOKEN=your-strong-password" >> .env
+
+pm2 start npm --name "metro-web" -- run start:prod
 pm2 save
 pm2 startup
 ```
 
-*(If using the Ktor JAR instead: `pm2 start "java -Xmx256m -jar backend.jar" --name "metro-backend"`)*
+### Add Automatic HTTPS with Caddy
+```caddyfile
+music.yourdomain.com {
+    reverse_proxy localhost:3001
+}
+```
+Reload Caddy (`sudo systemctl reload caddy`) and open **`https://music.yourdomain.com`**.
 
-### Local Network Access (No Vercel Needed)
-If you build the frontend on your laptop (`cd frontend && npm run build`) and copy `frontend/dist` to the Pi 3, the backend can serve the static files directly. Any phone or laptop on your Wi-Fi can then open **`http://<pi-local-ip>:3001`**.
-
----
-
-## 3. Vercel Frontend + Raspberry Pi 3 Backend (Access Anywhere)
-
-This setup gives you a fast public HTTPS web app on Vercel while keeping all YouTube traffic on your Pi 3's residential IP.
-
-### Step A: Expose the Pi 3 Backend Safely with Cloudflare Tunnel
-You do **not** need to open any ports on your home router.
-
-1. Install `cloudflared` on your Raspberry Pi 3:
-   ```bash
-   curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb -o cloudflared.deb
-   sudo dpkg -i cloudflared.deb
-   ```
-2. **Quick test tunnel** (temporary URL):
-   ```bash
-   cloudflared tunnel --url http://localhost:3001
-   ```
-3. **Permanent tunnel** (with your own domain in Cloudflare):
-   ```bash
-   cloudflared tunnel login
-   cloudflared tunnel create metro-web
-   cloudflared tunnel route dns metro-web music-api.yourdomain.com
-   cloudflared tunnel run --url http://localhost:3001 metro-web
-   ```
-   *(Install it as a system service with `sudo cloudflared service install` so it starts on boot.)*
-
-### Step B: Protect Your Backend
-Before exposing your Pi 3 to the internet:
-* Set `APP_AUTH_TOKEN=<strong-random-password>` in your Pi's `.env`.
-* Set `CORS_ORIGIN=https://your-app.vercel.app` so only your Vercel frontend can call your Pi's API.
-
-### Step C: Deploy `frontend/` to Vercel
-1. Push your repo to GitHub (or deploy via `vercel` CLI).
-2. In Vercel Project Settings:
-   * **Root Directory:** `frontend`
-   * **Build Command:** `npm run build`
-   * **Output Directory:** `dist`
-   * **Environment Variable:** `VITE_API_URL=https://music-api.yourdomain.com`
-3. Deploy and open your `https://your-app.vercel.app` URL from any browser, anywhere.
-
+> **VPS IP Note:** YouTube sometimes rate-limits or challenges datacenter VPS IPs. If streams fail on a VPS, connect a YouTube Music cookie in **Settings -> YouTube Music Account** or run the server from your homelab/Raspberry Pi instead.
