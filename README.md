@@ -22,6 +22,7 @@ Built specifically for hosting your own music streaming service anywhere you con
 - **Browser Resume & Taste Profile:** Remembers your last played song, queue, timestamp, recent searches, and builds a local **Picked For You** shelf in `localStorage`.
 - **Player & Controls:** Persistent global `<audio>` player, Shuffle/Repeat, Sleep Timer, Playback Speed (`0.75x`–`1.5x`), and OS media keys via the `MediaSession` API.
 - **Local Library, Stats & Backup:** Built-in `node:sqlite` storage for Liked Songs, Local Playlists, Play History, Listening Stats (total plays, minutes, top artists/songs), JSON Backup/Restore, and optional YouTube Music cookie login (supports HTTP Cookie header or Netscape `cookies.txt`).
+- **Clean Fresh Install:** Every installation starts with an empty local database and clean browser taste profile — no pre-loaded feed, playlists, history, or credentials.
 - **Listen Together & Scrobbling:** WebSocket room sync (`/ws/listen`) and automatic ListenBrainz scrobbling.
 - **Access Protection:** Optional `APP_AUTH_TOKEN` lock when exposing your server outside your LAN.
 
@@ -217,6 +218,11 @@ BeatNest includes a PWA manifest (`frontend/public/manifest.json`) so you can in
 beatnest/
 ├── package.json                 # Root npm workspaces & scripts (npm start, npm run build, npm run start:prod)
 ├── .env.example                 # Example environment variables
+├── LICENSE                      # GNU AGPLv3-only license
+├── LICENSING.md                 # Licensing scope and obligations
+├── ACKNOWLEDGEMENTS.md          # Project acknowledgements
+├── THIRD_PARTY_NOTICES.md       # Third-party dependency notices
+├── BRAND.md                     # BeatNest brand and logo policy
 ├── docs/                        # Architecture, API spec, UI design, roadmap, deployment
 ├── backend/
 │   └── src/
