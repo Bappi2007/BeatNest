@@ -26,6 +26,7 @@ await app.register(websocket);
 // Optional app-level auth guard when exposed publicly
 app.addHook('onRequest', async (req, reply) => {
   if (!APP_AUTH_TOKEN) return;
+  if (req.method === 'OPTIONS') return;
   if (!req.url.startsWith('/api/') && !req.url.startsWith('/ws/')) return;
   if (req.url === '/api/health' || req.url === '/api/auth/login' || req.url === '/api/auth/status') {
     return;
