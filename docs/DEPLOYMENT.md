@@ -1,6 +1,6 @@
 # Self-Hosting & Deployment Guide
 
-Metro Web is built as a **self-hosted music streaming server** that runs as a single Node.js application on:
+**BeatNest** (*Your Music. Your Space.*) is built as a **self-hosted music streaming server** that runs as a single Node.js application on:
 1. **Your PC or Laptop** (`localhost` or home Wi-Fi)
 2. **A Homelab or Raspberry Pi (3/4/5)** (24/7 home server on your residential IP)
 3. **A VPS** (Ubuntu/Debian server behind Caddy/Nginx with HTTPS)
@@ -58,8 +58,8 @@ cd Metrolist-web
 npm install
 npm run build
 
-# Start Metro Web on port 3001 and auto-start on reboot
-pm2 start npm --name "metro-web" -- run start:prod
+# Start BeatNest on port 3001 and auto-start on reboot
+pm2 start npm --name "beatnest" -- run start:prod
 pm2 save
 pm2 startup
 ```
@@ -91,7 +91,7 @@ npm run build
 echo "PORT=3001" > .env
 echo "APP_AUTH_TOKEN=your-strong-password" >> .env
 
-pm2 start npm --name "metro-web" -- run start:prod
+pm2 start npm --name "beatnest" -- run start:prod
 pm2 save
 pm2 startup
 ```

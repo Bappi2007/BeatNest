@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Compass, Home, Library, Music2, Search, Settings } from 'lucide-react';
+import { Compass, Home, Library, Search, Settings } from 'lucide-react';
 import { api } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
 import { PlayerBar } from './PlayerBar';
@@ -79,10 +79,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="app-layout">
         <aside className="sidebar" aria-label="Primary Navigation">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0.5rem 0.75rem', marginBottom: '0.75rem' }}>
-            <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
-              <Music2 size={18} />
+            <img
+              src="/logo.png"
+              alt="BeatNest logo"
+              style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'contain', flexShrink: 0 }}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div className="brand-wordmark" style={{ fontSize: '1.18rem', lineHeight: 1.1 }}>BeatNest</div>
+              <div style={{ fontSize: '0.68rem', color: 'var(--md-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Your Music. Your Space.
+              </div>
             </div>
-            <span className="brand-wordmark" style={{ fontSize: '1.18rem' }}>Metro Web</span>
           </div>
 
           <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
@@ -118,6 +125,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="main-area">
           <header className="topbar">
+            <img src="/logo.png" alt="BeatNest" className="mobile-brand-logo" />
             <div style={{ position: 'relative', flex: 1, maxWidth: 500 }}>
               <form onSubmit={handleSearch} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--md-surface-container)', border: '1px solid var(--md-border)', padding: '0.5rem 0.95rem', borderRadius: 9999 }}>
                 <Search size={17} color="var(--md-text-muted)" />

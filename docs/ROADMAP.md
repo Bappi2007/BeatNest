@@ -75,7 +75,7 @@ Follow these phases in order. Each phase produces a testable milestone so you ca
 
 1. **Listen Together:** WebSocket room (`/ws/listen`) to sync playback state and queue across friends' browsers.
 2. **Scrobbling:** Optional Last.fm and ListenBrainz scrobbling triggered by the backend when a track passes 50% playback.
-3. **PWA Support:** Add `manifest.json` and a service worker to `frontend/` so you can "Install" Metro Web as a standalone app on Windows, macOS, Android, and iOS.
+3. **PWA Support:** Add `manifest.json` and a service worker to `frontend/` so you can "Install" BeatNest as a standalone app on Windows, macOS, Android, and iOS.
 4. **Playlist Import/Backup:** JSON export/import for local playlists and library.
 
 ---

@@ -1,6 +1,6 @@
 # UI Design & Frontend Build Guide
 
-This document defines the **Material 3 Expressive** web UI architecture for **Metro Web**, modeled after [Metrolist](https://github.com/metrolistgroup/metrolist)'s Desktop and Mobile layouts.
+This document defines the **Material 3 Expressive** web UI architecture for **BeatNest** (*Your Music. Your Space.*), modeled after [Metrolist](https://github.com/metrolistgroup/metrolist)'s Desktop and Mobile layouts.
 
 ---
 
@@ -39,7 +39,7 @@ This document defines the **Material 3 Expressive** web UI architecture for **Me
 ```text
 +----------------+---------------------------------------------------+
 |                |  [ Search songs, albums, artists... ]    [User]   |
-|  Metro Web     +---------------------------------------------------+
+|  BeatNest      +---------------------------------------------------+
 |                |                                                   |
 |  * Home        |   Main Scrollable Content                         |
 |  * Explore     |   (Home Shelves / Search / Album / Library)       |

@@ -1,4 +1,7 @@
-# Metro Web
+<div align="center">
+  <img src="frontend/public/logo.png" alt="BeatNest logo" width="96" height="96" />
+  <h1>BeatNest — Your Music. Your Space.</h1>
+</div>
 
 A **self-hosted personal music streaming server** inspired by [Metrolist](https://github.com/metrolistgroup/metrolist), powered by [youtubei.js](https://github.com/LuanRT/YouTube.js), [LRCLIB](https://github.com/tranxuanthang/lrclib), and the PO-token / range-streaming architecture from [mymusic](https://github.com/mynkpdr/mymusic).
 
@@ -63,7 +66,7 @@ The backend serves both the API and the built web UI from **`http://localhost:30
 ## Repository Structure
 
 ```text
-metro-web/
+beatnest/
 ├── package.json                 # Root npm workspaces & scripts (npm start, npm run build, npm run start:prod)
 ├── .env.example                 # Example environment variables
 ├── docs/                        # Architecture, API spec, UI design, roadmap, deployment

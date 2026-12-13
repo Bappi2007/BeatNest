@@ -397,7 +397,8 @@ select {
   pointer-events: none;
 }
 
-.mobile-nav {
+.mobile-nav,
+.mobile-brand-logo {
   display: none;
 }
 
@@ -459,5 +460,13 @@ select {
     background: var(--md-surface);
     border-top: 1px solid var(--md-border);
     padding: 0.4rem 0;
+  }
+
+  .mobile-brand-logo {
+    display: block;
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+    flex-shrink: 0;
   }
 }

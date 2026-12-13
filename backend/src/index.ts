@@ -107,7 +107,7 @@ if (savedCookie) {
 
 try {
   await app.listen({ port: PORT, host: '0.0.0.0' });
-  console.log(`Metro Web backend listening on http://localhost:${PORT}`);
+  console.log(`BeatNest backend listening on http://localhost:${PORT}`);
 } catch (err) {
   app.log.error(err);
   process.exit(1);

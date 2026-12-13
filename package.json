@@ -1,8 +1,8 @@
 {
-  "name": "metro-web",
+  "name": "beatnest",
   "version": "0.1.0",
   "private": true,
-  "description": "Self-hosted YouTube Music web client inspired by Metrolist",
+  "description": "BeatNest — Your Music. Your Space. Self-hosted music streaming server",
   "workspaces": [
     "backend",
     "frontend"
