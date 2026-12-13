@@ -250,3 +250,13 @@ beatnest/
 | [UI_DESIGN.md](docs/UI_DESIGN.md) | Material 3 Expressive web UI layout, screens, and theming |
 | [ROADMAP.md](docs/ROADMAP.md) | Implementation phases |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Detailed setup guides for PC/Laptop, Homelab/Raspberry Pi, and VPS |
+
+---
+
+## License
+
+Copyright © 2026 Bishal Mandal and the respective contributors
+
+BeatNest is licensed under the [GNU AGPL version 3 only](LICENSE).
+See [acknowledgements](ACKNOWLEDGEMENTS.md), [scope and obligations](LICENSING.md), [third-party credits](THIRD_PARTY_NOTICES.md) and [brand policy](BRAND.md).
+

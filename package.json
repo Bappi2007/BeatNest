@@ -2,6 +2,7 @@
   "name": "beatnest",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "BeatNest — Your Music. Your Space. Self-hosted music streaming server",
   "workspaces": [
     "backend",
