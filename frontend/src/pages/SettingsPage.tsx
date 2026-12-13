@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
 import { useSettingsStore } from '../store/settingsStore';
+import { useTasteStore } from '../store/tasteStore';
 
 export function SettingsPage() {
   const {
@@ -20,6 +21,7 @@ export function SettingsPage() {
   } = useSettingsStore();
 
   const { listenRoomCode, connectListenRoom, disconnectListenRoom } = usePlayerStore();
+  const { recentTracks, searchHistory, artistScores, clearTaste } = useTasteStore();
   const [roomInput, setRoomInput] = useState(listenRoomCode || '');
   const [cookie, setCookie] = useState('');
   const [ytConnected, setYtConnected] = useState(false);
@@ -137,6 +139,16 @@ export function SettingsPage() {
             Import Backup JSON
             <input type="file" accept="application/json" onChange={handleImportBackup} style={{ display: 'none' }} />
           </label>
+          <button
+            type="button"
+            className="pill-btn secondary"
+            onClick={() => {
+              clearTaste();
+              setStatusMsg('Cleared browser taste, search history, and Home cache.');
+            }}
+          >
+            Clear Browser Cache ({recentTracks.length} tracks · {searchHistory.length} searches · {Object.keys(artistScores).length} artists)
+          </button>
         </div>
       </section>
 

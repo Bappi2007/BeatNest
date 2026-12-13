@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Clock, Copy, Gauge, Heart, Loader2, Pause, Play, Search, SkipBack, SkipForward, Trash2 } from 'lucide-react';
 import { api, getArtworkUrl, type LyricLine } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
+import { useTasteStore } from '../store/tasteStore';
 import { TrackRow } from './TrackRow';
 
 export function NowPlaying() {
@@ -78,6 +79,7 @@ export function NowPlaying() {
   const handleToggleLike = async () => {
     const nextLiked = !liked;
     setLiked(nextLiked);
+    if (nextLiked) useTasteStore.getState().recordLike(currentTrack);
     await api.toggleLike(currentTrack.videoId, nextLiked, currentTrack).catch(() => {});
   };
 

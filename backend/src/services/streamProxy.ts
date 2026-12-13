@@ -1,4 +1,4 @@
-import { getInnertube } from './innertube.js';
+import { getInnertube, getStreamInnertube } from './innertube.js';
 import { getFromLrcLib, type LyricsResult } from './lrclib.js';
 import { getCachedLyrics, saveCachedLyrics } from './database.js';
 import { mintPoToken, resetPoToken } from './pot.js';
@@ -57,7 +57,8 @@ export async function resolveAudioStream(
     return cached;
   }
 
-  const yt = await getInnertube();
+  // Use cookie-free stream client so player extraction always matches anonymous BotGuard PO tokens
+  const yt = await getStreamInnertube();
   let info = await yt.getBasicInfo(videoId, { client: 'YTMUSIC' });
   if (info.playability_status?.status !== 'OK') {
     info = await yt.getBasicInfo(videoId, { client: 'MWEB' });

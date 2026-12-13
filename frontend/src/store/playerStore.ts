@@ -1,7 +1,9 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import { api, getApiBase, getArtworkUrl, getStreamUrl, type Track } from '../api/client';
 import { applyDynamicColorFromImage } from '../theme/dynamicColor';
 import { useSettingsStore } from './settingsStore';
+import { useTasteStore } from './tasteStore';
 import { mintVideoPoToken } from '../utils/poToken';
 
 interface PlayerState {
@@ -61,7 +63,9 @@ function updateMediaSession(track: Track, actions: { togglePlay: () => void; nex
   });
 }
 
-export const usePlayerStore = create<PlayerState>((set, get) => {
+export const usePlayerStore = create<PlayerState>()(
+  persist(
+    (set, get) => {
   let scrobbledVideoId: string | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -149,7 +153,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     playTrack: async (track, newQueue, fromSync = false) => {
       get().initAudio();
       const audio = get().audio!;
-      let queue = newQueue && newQueue.length > 0 ? [...newQueue] : [...get().queue];
+      const hasExplicitQueue = Boolean(newQueue && newQueue.length > 0);
+      let queue = hasExplicitQueue ? [...newQueue!] : [track];
       let idx = queue.findIndex((t) => t.videoId === track.videoId);
       if (idx === -1) {
         queue = [track, ...queue];
@@ -175,8 +180,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       });
 
       api.recordHistory(track, track.durationSec || 0).catch(() => {});
+      useTasteStore.getState().recordPlay(track);
       if (!fromSync) {
         broadcastSync('PLAY_TRACK', { track });
+      }
+
+      // Fetch YouTube Music Up Next / Radio recommendations whenever playing a single song
+      if (!hasExplicitQueue) {
+        api
+          .upNext(track.videoId)
+          .then(({ tracks }) => {
+            if (get().currentTrack?.videoId !== track.videoId) return;
+            const filtered = tracks.filter((t) => t.videoId !== track.videoId);
+            if (filtered.length > 0) {
+              set((state) => ({
+                queue: [state.currentTrack || track, ...filtered],
+                currentIndex: 0,
+              }));
+            }
+          })
+          .catch(() => {});
       }
 
       const pot = await mintVideoPoToken(track.videoId);
@@ -185,23 +208,39 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       audio.src = getStreamUrl(track.videoId, pot);
       audio.playbackRate = get().playbackRate;
       audio.play().catch(() => {});
-
-      if (queue.length <= 1) {
-        api
-          .upNext(track.videoId)
-          .then(({ tracks }) => {
-            const filtered = tracks.filter((t) => t.videoId !== track.videoId);
-            if (filtered.length > 0) {
-              set((state) => ({ queue: [state.queue[0], ...filtered] }));
-            }
-          })
-          .catch(() => {});
-      }
     },
 
-    togglePlay: (fromSync = false) => {
+    togglePlay: async (fromSync = false) => {
+      get().initAudio();
       const audio = get().audio;
-      if (!audio || !get().currentTrack) return;
+      const track = get().currentTrack;
+      if (!audio || !track) return;
+
+      // Resume a browser-restored track that hasn't loaded its stream URL yet
+      if (!audio.src) {
+        const resumeAt = get().currentTime;
+        set({ isBuffering: true });
+        const pot = await mintVideoPoToken(track.videoId);
+        if (get().currentTrack?.videoId !== track.videoId) return;
+        audio.src = getStreamUrl(track.videoId, pot);
+        audio.playbackRate = get().playbackRate;
+        if (resumeAt > 0) {
+          audio.addEventListener(
+            'loadedmetadata',
+            () => {
+              if (resumeAt < (audio.duration || Infinity)) {
+                audio.currentTime = resumeAt;
+              }
+            },
+            { once: true }
+          );
+        }
+        audio.play().catch(() => {});
+        applyDynamicColorFromImage(getArtworkUrl(track.thumbnails), useSettingsStore.getState().dynamicColor);
+        if (!fromSync) broadcastSync('PLAY');
+        return;
+      }
+
       if (audio.paused) {
         audio.play().catch(() => {});
         if (!fromSync) broadcastSync('PLAY');
@@ -212,14 +251,34 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     },
 
     next: () => {
-      const { queue, currentIndex, shuffle, repeat } = get();
+      const { currentTrack, currentTime, duration, queue, currentIndex, shuffle, repeat } = get();
+      if (currentTrack && duration > 30 && currentTime < 15) {
+        useTasteStore.getState().recordSkip(currentTrack);
+      }
       if (queue.length === 0) return;
       let nextIdx = currentIndex + 1;
       if (shuffle && queue.length > 1) {
         nextIdx = Math.floor(Math.random() * queue.length);
       } else if (nextIdx >= queue.length) {
-        if (repeat === 'all') nextIdx = 0;
-        else return;
+        if (repeat === 'all') {
+          nextIdx = 0;
+        } else if (currentTrack) {
+          // Radio autoplay when reaching the end of the queue
+          api
+            .upNext(currentTrack.videoId)
+            .then(({ tracks }) => {
+              const seen = new Set(get().queue.map((t) => t.videoId));
+              const fresh = tracks.filter((t) => !seen.has(t.videoId));
+              if (fresh.length > 0) {
+                const updated = [...get().queue, ...fresh];
+                get().playTrack(fresh[0], updated);
+              }
+            })
+            .catch(() => {});
+          return;
+        } else {
+          return;
+        }
       }
       const nextTrack = queue[nextIdx];
       if (nextTrack) get().playTrack(nextTrack, queue);
@@ -346,4 +405,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       set({ listenWs: null, listenRoomCode: '' });
     },
   };
-});
+},
+    {
+      name: 'beatnest-player',
+      partialize: (state) => ({
+        currentTrack: state.currentTrack,
+        queue: state.queue.slice(0, 30),
+        currentIndex: state.currentIndex,
+        currentTime: state.currentTime,
+        duration: state.duration,
+        volume: state.volume,
+        playbackRate: state.playbackRate,
+        shuffle: state.shuffle,
+        repeat: state.repeat,
+      }),
+    }
+  )
+);

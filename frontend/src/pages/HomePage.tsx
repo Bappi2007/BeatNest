@@ -1,29 +1,66 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Play } from 'lucide-react';
 import { api, getApiBase, getArtworkUrl, type MediaItem, type Shelf } from '../api/client';
 import { ShelfCarousel } from '../components/ShelfCarousel';
 import { ShelfSkeleton } from '../components/Skeleton';
 import { usePlayerStore } from '../store/playerStore';
+import { useTasteStore } from '../store/tasteStore';
 
 export function HomePage() {
-  const [shelves, setShelves] = useState<Shelf[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { homeCache, setHomeCache, recentTracks, artistScores } = useTasteStore();
+  const isCacheFresh = Boolean(homeCache && Date.now() - homeCache.cachedAt < 5 * 60 * 1000);
+
+  const [shelves, setShelves] = useState<Shelf[]>(() => (homeCache?.shelves || []));
+  const [loading, setLoading] = useState(!homeCache?.shelves?.length);
   const [error, setError] = useState<string | null>(null);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const navigate = useNavigate();
 
   const load = () => {
-    setLoading(true);
+    if (!homeCache?.shelves?.length) setLoading(true);
     setError(null);
     api
       .home()
-      .then((res) => setShelves(res.shelves))
-      .catch((err) => setError(err.message))
+      .then((res) => {
+        setShelves(res.shelves);
+        setHomeCache(res.shelves);
+      })
+      .catch((err) => {
+        if (!homeCache?.shelves?.length) setError(err.message);
+      })
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, []);
+  useEffect(() => {
+    if (!isCacheFresh) load();
+  }, []);
+
+  // Build personalized "For You" shelf from browser taste profile
+  const forYouShelf = useMemo<Shelf | null>(() => {
+    if (recentTracks.length === 0) return null;
+    const scored = [...recentTracks].sort((a, b) => {
+      const scoreA = (a.artists || []).reduce((sum, ar) => sum + (artistScores[ar.name] || 0), 0);
+      const scoreB = (b.artists || []).reduce((sum, ar) => sum + (artistScores[ar.name] || 0), 0);
+      return scoreB - scoreA;
+    });
+    return {
+      title: 'Picked For You',
+      items: scored.slice(0, 12).map((t) => ({
+        type: 'song' as const,
+        id: t.videoId,
+        videoId: t.videoId,
+        title: t.title,
+        subtitle: t.artists.map((a) => a.name).join(', '),
+        artists: t.artists,
+        album: t.album,
+        durationSec: t.durationSec,
+        durationText: t.durationText,
+        thumbnails: t.thumbnails,
+        isExplicit: t.isExplicit,
+      })),
+    };
+  }, [recentTracks, artistScores]);
 
   if (loading) return <ShelfSkeleton rows={3} />;
   if (error) {
@@ -102,6 +139,8 @@ export function HomePage() {
           </div>
         </section>
       )}
+
+      {forYouShelf && <ShelfCarousel shelf={forYouShelf} />}
 
       {remainingShelves.map((shelf, i) => (
         <ShelfCarousel key={`${shelf.title}-${i}`} shelf={shelf} />

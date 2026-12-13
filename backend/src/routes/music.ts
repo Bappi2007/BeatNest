@@ -11,7 +11,7 @@ import {
   getSearchSuggestions,
   getUpNextQueue,
   isYouTubeAuthenticated,
-  renewInnertubeSession,
+  renewStreamInnertube,
   searchMusic,
   setPoTokenSession,
   setYouTubeCookie,
@@ -212,7 +212,7 @@ export async function registerMusicRoutes(app: FastifyInstance) {
           return reply.code(502).send({ error: err?.message || 'Stream failed' });
         }
         resetPoToken();
-        await renewInnertubeSession();
+        await renewStreamInnertube();
       }
     }
 

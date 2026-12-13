@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Compass, Home, Library, Search, Settings } from 'lucide-react';
+import { Compass, History, Home, Library, Search, Settings, X } from 'lucide-react';
 import { api } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
+import { useTasteStore } from '../store/tasteStore';
 import { PlayerBar } from './PlayerBar';
 import { NowPlaying } from './NowPlaying';
 
@@ -16,6 +17,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const toastMessage = usePlayerStore((s) => s.toastMessage);
   const setNowPlayingOpen = usePlayerStore((s) => s.setNowPlayingOpen);
+  const { searchHistory, addSearchQuery, removeSearchQuery } = useTasteStore();
 
   useEffect(() => {
     setNowPlayingOpen(false);
@@ -70,6 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
+    addSearchQuery(query.trim());
     setShowSuggestions(false);
     navigate(`/search?q=${encodeURIComponent(query.trim())}`);
   };
@@ -143,22 +146,51 @@ export function AppShell({ children }: { children: ReactNode }) {
                   style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontSize: '0.9rem' }}
                 />
               </form>
-              {showSuggestions && suggestions.length > 0 && (
+              {showSuggestions && (suggestions.length > 0 || (!query.trim() && searchHistory.length > 0)) && (
                 <div style={{ position: 'absolute', top: '112%', left: 0, right: 0, background: 'var(--md-surface-container)', border: '1px solid var(--md-border)', borderRadius: 16, padding: '0.35rem', zIndex: 40, boxShadow: '0 12px 32px rgba(0,0,0,0.48)' }}>
-                  {suggestions.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onMouseDown={() => {
-                        setQuery(s);
-                        setShowSuggestions(false);
-                        navigate(`/search?q=${encodeURIComponent(s)}`);
-                      }}
-                      style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.55rem 0.8rem', borderRadius: 10, fontSize: '0.9rem' }}
-                    >
-                      {s}
-                    </button>
-                  ))}
+                  {query.trim()
+                    ? suggestions.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onMouseDown={() => {
+                            setQuery(s);
+                            addSearchQuery(s);
+                            setShowSuggestions(false);
+                            navigate(`/search?q=${encodeURIComponent(s)}`);
+                          }}
+                          style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.55rem 0.8rem', borderRadius: 10, fontSize: '0.9rem' }}
+                        >
+                          {s}
+                        </button>
+                      ))
+                    : searchHistory.map((h) => (
+                        <div key={h} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            onMouseDown={() => {
+                              setQuery(h);
+                              addSearchQuery(h);
+                              setShowSuggestions(false);
+                              navigate(`/search?q=${encodeURIComponent(h)}`);
+                            }}
+                            style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', padding: '0.5rem 0.75rem', borderRadius: 10, fontSize: '0.88rem', color: 'var(--md-text-muted)' }}
+                          >
+                            <History size={14} /> {h}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${h} from search history`}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              removeSearchQuery(h);
+                            }}
+                            style={{ padding: '0.35rem 0.55rem', color: 'var(--md-text-muted)' }}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ))}
                 </div>
               )}
             </div>

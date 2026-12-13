@@ -5,6 +5,7 @@ import type { NormalizedItem, NormalizedShelf, NormalizedTrack, Thumbnail } from
 Platform.shim.eval = async (data: any) => new Function(data.output)();
 
 let ytInstance: Innertube | null = null;
+let streamYtInstance: Innertube | null = null;
 let activeCookie: string | null = null;
 let activePoToken: string | null = null;
 let activeVisitorData: string | null = null;
@@ -31,8 +32,51 @@ export async function renewInnertubeSession(): Promise<Innertube> {
   return ytInstance;
 }
 
+export async function getStreamInnertube(): Promise<Innertube> {
+  if (!streamYtInstance) {
+    streamYtInstance = await Innertube.create({
+      cache: new UniversalCache(false),
+    });
+  }
+  return streamYtInstance;
+}
+
+export async function renewStreamInnertube(): Promise<Innertube> {
+  streamYtInstance = await Innertube.create({
+    cache: new UniversalCache(false),
+  });
+  return streamYtInstance;
+}
+
+export function normalizeCookieInput(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Detect Netscape cookies.txt format (lines with tab-separated fields or # comments)
+  if (trimmed.includes('# Netscape HTTP Cookie File') || trimmed.includes('\n')) {
+    const pairs: string[] = [];
+    for (const line of trimmed.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith('#')) continue;
+      const cols = clean.split('\t');
+      if (cols.length >= 7) {
+        const name = cols[5].trim();
+        const value = cols[6].trim();
+        if (name) pairs.push(`${name}=${value}`);
+      } else if (clean.includes('=') && !clean.includes('\t')) {
+        pairs.push(clean.replace(/^cookie:\s*/i, '').replace(/;+$/, ''));
+      }
+    }
+    return pairs.length > 0 ? pairs.join('; ') : null;
+  }
+
+  const singleLine = trimmed.replace(/^cookie:\s*/i, '').replace(/[\r\n]+/g, ' ').trim();
+  return singleLine.includes('=') ? singleLine : null;
+}
+
 export async function setYouTubeCookie(cookie: string | null): Promise<void> {
-  activeCookie = cookie && cookie.trim().length > 0 ? cookie.trim() : null;
+  activeCookie = normalizeCookieInput(cookie);
   ytInstance = await Innertube.create({
     cache: new UniversalCache(false),
     cookie: activeCookie || undefined,
@@ -187,21 +231,158 @@ function normalizeItem(raw: any): NormalizedItem | null {
   };
 }
 
-export async function getHomeFeed() {
-  const yt = await getInnertube();
-  const home = await yt.music.getHomeFeed();
-  const shelves: NormalizedShelf[] = [];
+function extractRunsText(runs: any): string {
+  if (!runs) return '';
+  if (typeof runs === 'string') return runs;
+  if (typeof runs.simpleText === 'string') return runs.simpleText;
+  if (Array.isArray(runs.runs)) return runs.runs.map((r: any) => r?.text || '').join('');
+  return '';
+}
 
-  for (const section of home.sections || []) {
-    const title = (section as any).header?.title?.toString?.() || 'Recommended';
-    const contents = (section as any).contents || [];
-    const items = contents.map(normalizeItem).filter(Boolean) as NormalizedItem[];
-    if (items.length > 0) {
-      shelves.push({ title, items });
+function normalizeRawRenderer(raw: any): NormalizedItem | null {
+  if (!raw) return null;
+
+  // Handle MusicTwoRowItemRenderer / MusicResponsiveListItemRenderer / LockupViewModel
+  const twoRow = raw.musicTwoRowItemRenderer;
+  if (twoRow) {
+    const title = extractRunsText(twoRow.title);
+    const subtitle = extractRunsText(twoRow.subtitle);
+    const nav = twoRow.navigationEndpoint;
+    const videoId = nav?.watchEndpoint?.videoId;
+    const browseId = nav?.browseEndpoint?.browseId;
+    const id = String(videoId || browseId || '');
+    if (!id || !title) return null;
+
+    let type: NormalizedItem['type'] = 'unknown';
+    if (videoId) type = 'song';
+    else if (browseId?.startsWith('MPREb')) type = 'album';
+    else if (browseId?.startsWith('UC')) type = 'artist';
+    else if (browseId?.startsWith('VL') || browseId?.startsWith('PL')) type = 'playlist';
+
+    const thumbs = twoRow.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+    return {
+      type,
+      id,
+      videoId,
+      title,
+      subtitle,
+      artists: parseArtistsFromText(subtitle),
+      thumbnails: toThumbnails(thumbs),
+    };
+  }
+
+  const listItem = raw.musicResponsiveListItemRenderer;
+  if (listItem) {
+    const cols = listItem.flexColumns || [];
+    const title = extractRunsText(cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const subtitle = extractRunsText(cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
+    const videoId =
+      listItem.playlistItemData?.videoId ||
+      listItem.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    const browseId = listItem.navigationEndpoint?.browseEndpoint?.browseId;
+    const id = String(videoId || browseId || '');
+    if (!id || !title) return null;
+
+    let type: NormalizedItem['type'] = 'unknown';
+    if (videoId) type = 'song';
+    else if (browseId?.startsWith('MPREb')) type = 'album';
+    else if (browseId?.startsWith('UC')) type = 'artist';
+    else if (browseId?.startsWith('VL') || browseId?.startsWith('PL')) type = 'playlist';
+
+    const thumbs = listItem.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+    return {
+      type,
+      id,
+      videoId,
+      title,
+      subtitle,
+      artists: parseArtistsFromText(subtitle),
+      thumbnails: toThumbnails(thumbs),
+    };
+  }
+
+  // Handle newer MusicGridCarouselShelfViewModel item renderers
+  const lockup = raw.lockupViewModel || raw.musicGridItemViewModel || raw;
+  const contentId = lockup?.contentId || lockup?.onTap?.innertubeCommand?.watchEndpoint?.videoId || lockup?.onTap?.innertubeCommand?.browseEndpoint?.browseId;
+  const title = extractRunsText(lockup?.metadata?.lockupMetadataViewModel?.title) || extractRunsText(lockup?.title);
+  if (contentId && title) {
+    const isVideo = lockup?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' || Boolean(lockup?.onTap?.innertubeCommand?.watchEndpoint?.videoId);
+    const id = String(contentId);
+    const type: NormalizedItem['type'] = isVideo
+      ? 'song'
+      : id.startsWith('MPREb')
+        ? 'album'
+        : id.startsWith('UC')
+          ? 'artist'
+          : 'playlist';
+    const thumbs =
+      lockup?.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image?.sources ||
+      lockup?.contentImage?.thumbnailViewModel?.image?.sources ||
+      [];
+    return {
+      type,
+      id,
+      videoId: isVideo ? id : undefined,
+      title,
+      subtitle: extractRunsText(lockup?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text),
+      thumbnails: toThumbnails(thumbs),
+    };
+  }
+
+  return null;
+}
+
+async function getRawHomeFeed(yt: Innertube): Promise<{ shelves: NormalizedShelf[]; hasContinuation: boolean }> {
+  const res = await yt.actions.execute('/browse', { browseId: 'FEmusic_home', client: 'YTMUSIC' });
+  const data = (res as any).data;
+  const tabs = data?.contents?.singleColumnBrowseResultsRenderer?.tabs || [];
+  const sectionContents =
+    tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+
+  const shelves: NormalizedShelf[] = [];
+  for (const sec of sectionContents) {
+    const carousel = sec.musicCarouselShelfRenderer;
+    const shelf = sec.musicShelfRenderer;
+    const gridView = sec.musicGridCarouselShelfViewModel;
+
+    if (carousel) {
+      const title = extractRunsText(carousel.header?.musicCarouselShelfBasicHeaderRenderer?.title) || 'Recommended';
+      const items = (carousel.contents || []).map(normalizeRawRenderer).filter(Boolean) as NormalizedItem[];
+      if (items.length > 0) shelves.push({ title, items });
+    } else if (shelf) {
+      const title = extractRunsText(shelf.title) || 'Recommended';
+      const items = (shelf.contents || []).map(normalizeRawRenderer).filter(Boolean) as NormalizedItem[];
+      if (items.length > 0) shelves.push({ title, items });
+    } else if (gridView) {
+      const title = extractRunsText(gridView.header?.sectionHeaderViewModel?.headline) || 'Recommended';
+      const items = (gridView.items || gridView.contents || []).map(normalizeRawRenderer).filter(Boolean) as NormalizedItem[];
+      if (items.length > 0) shelves.push({ title, items });
     }
   }
 
-  return { shelves, hasContinuation: Boolean(home.has_continuation) };
+  return { shelves, hasContinuation: false };
+}
+
+export async function getHomeFeed() {
+  const yt = await getInnertube();
+  try {
+    const home = await yt.music.getHomeFeed();
+    const shelves: NormalizedShelf[] = [];
+
+    for (const section of home.sections || []) {
+      const title = (section as any).header?.title?.toString?.() || 'Recommended';
+      const contents = (section as any).contents || [];
+      const items = contents.map(normalizeItem).filter(Boolean) as NormalizedItem[];
+      if (items.length > 0) {
+        shelves.push({ title, items });
+      }
+    }
+
+    return { shelves, hasContinuation: Boolean(home.has_continuation) };
+  } catch {
+    // Fallback to raw browse parsing when youtubei.js encounters newer shelf types like MusicGridCarouselShelfView
+    return getRawHomeFeed(yt);
+  }
 }
 
 export async function getExploreFeed() {
