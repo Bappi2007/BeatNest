@@ -21,7 +21,10 @@ import { clearStreamCache, getTrackLyrics, resolveAudioStream } from '../service
 import {
   addTrackToPlaylist,
   createPlaylist,
+  exportBackup,
+  getListeningStats,
   getLocalPlaylist,
+  importBackup,
   isSongLiked,
   listHistory,
   listLikedSongs,
@@ -305,6 +308,56 @@ export async function registerMusicRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'song with videoId is required' });
     }
     recordHistory(body.song, body.playedSeconds || 0);
+    return { ok: true };
+  });
+
+  // Listening Stats (Metrolist StatsScreen)
+  app.get('/api/stats', async () => {
+    return getListeningStats();
+  });
+
+  // Backup & Restore (Metrolist BackupRestoreScreen)
+  app.get('/api/backup/export', async () => {
+    return exportBackup();
+  });
+
+  app.post('/api/backup/import', async (req) => {
+    const body = (req.body || {}) as {
+      likedSongs?: NormalizedTrack[];
+      playlists?: { name: string; description?: string; tracks?: NormalizedTrack[] }[];
+    };
+    return importBackup(body);
+  });
+
+  // ListenBrainz Scrobbling Relay (Metrolist IntegrationsScreen)
+  app.post('/api/scrobble/listenbrainz', async (req, reply) => {
+    const body = (req.body || {}) as { token?: string; track?: NormalizedTrack };
+    if (!body.token || !body.track?.title) {
+      return reply.code(400).send({ error: 'token and track are required' });
+    }
+    const res = await fetch('https://api.listenbrainz.org/1/submit-listens', {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${body.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        listen_type: 'single',
+        payload: [
+          {
+            listened_at: Math.floor(Date.now() / 1000),
+            track_metadata: {
+              artist_name: body.track.artists?.map((a) => a.name).join(', ') || 'Unknown Artist',
+              track_name: body.track.title,
+              release_name: body.track.album?.name || undefined,
+            },
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      return reply.code(res.status).send({ error: 'ListenBrainz submit failed' });
+    }
     return { ok: true };
   });
 }

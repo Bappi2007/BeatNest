@@ -160,4 +160,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ song, playedSeconds }),
     }),
+  stats: () =>
+    apiFetch<{
+      totalPlays: number;
+      totalSeconds: number;
+      topSongs: { track: Track; count: number; seconds: number }[];
+      topArtists: { name: string; count: number }[];
+    }>('/api/stats'),
+  exportBackup: () => apiFetch<any>('/api/backup/export'),
+  importBackup: (data: any) =>
+    apiFetch<{ importedSongs: number; importedPlaylists: number }>('/api/backup/import', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  scrobbleListenBrainz: (token: string, track: Track) =>
+    apiFetch<{ ok: boolean }>('/api/scrobble/listenbrainz', {
+      method: 'POST',
+      body: JSON.stringify({ token, track }),
+    }),
 };

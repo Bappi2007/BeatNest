@@ -1,33 +1,81 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { Compass, Home, Library, Music2, Search, Settings } from 'lucide-react';
 import { api } from '../api/client';
+import { usePlayerStore } from '../store/playerStore';
 import { PlayerBar } from './PlayerBar';
 import { NowPlaying } from './NowPlaying';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [playlists, setPlaylists] = useState<{ id: string; name: string }[]>([]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const toastMessage = usePlayerStore((s) => s.toastMessage);
 
   useEffect(() => {
     api.playlists().then((r) => setPlaylists(r.playlists)).catch(() => {});
   }, []);
 
+  // Global keyboard shortcuts (Space = Play/Pause, / = Search, ArrowLeft/Right = Seek ±5s)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isTyping) return;
+
+      const state = usePlayerStore.getState();
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.code === 'Space' && state.currentTrack) {
+        e.preventDefault();
+        state.togglePlay();
+      } else if (e.key === 'ArrowRight' && state.currentTrack) {
+        state.seek(Math.min(state.duration || 0, state.currentTime + 5));
+      } else if (e.key === 'ArrowLeft' && state.currentTrack) {
+        state.seek(Math.max(0, state.currentTime - 5));
+      } else if (e.key.toLowerCase() === 'm' && state.currentTrack) {
+        state.setVolume(state.volume === 0 ? 0.9 : 0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api.suggestions(q).then((r) => setSuggestions(r.suggestions.slice(0, 6))).catch(() => {});
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
+    setShowSuggestions(false);
     navigate(`/search?q=${encodeURIComponent(query.trim())}`);
   };
 
   return (
     <div className="app-layout">
-      <aside className="sidebar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0.5rem 0.75rem', marginBottom: '0.5rem' }}>
-          <div style={{ width: 32, height: 32, borderRadius: 10, background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center' }}>
+      <aside className="sidebar" aria-label="Primary Navigation">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0.5rem 0.75rem', marginBottom: '0.75rem' }}>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
             <Music2 size={18} />
           </div>
-          <span style={{ fontWeight: 700, fontSize: '1.1rem' }}>Metro Web</span>
+          <span className="brand-wordmark" style={{ fontSize: '1.18rem' }}>Metro Web</span>
         </div>
 
         <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
@@ -45,7 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {playlists.length > 0 && (
           <div style={{ marginTop: '1rem', borderTop: '1px solid var(--md-border)', paddingTop: '0.75rem' }}>
-            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--md-text-muted)', padding: '0 0.9rem 0.4rem', textTransform: 'uppercase' }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--md-text-muted)', padding: '0 0.95rem 0.45rem', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               Playlists
             </div>
             {playlists.map((pl) => (
@@ -63,35 +111,68 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="main-area">
         <header className="topbar">
-          <form onSubmit={handleSearch} style={{ flex: 1, maxWidth: 480, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--md-surface-container)', padding: '0.45rem 0.9rem', borderRadius: 9999 }}>
-            <Search size={17} color="var(--md-text-muted)" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search songs, albums, artists..."
-              style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontSize: '0.92rem' }}
-            />
-          </form>
+          <div style={{ position: 'relative', flex: 1, maxWidth: 500 }}>
+            <form onSubmit={handleSearch} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--md-surface-container)', border: '1px solid var(--md-border)', padding: '0.5rem 0.95rem', borderRadius: 9999 }}>
+              <Search size={17} color="var(--md-text-muted)" />
+              <input
+                ref={searchInputRef}
+                value={query}
+                aria-label="Search music"
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setShowSuggestions(true);
+                }}
+                placeholder="Search songs, albums, artists... (press /)"
+                style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontSize: '0.9rem' }}
+              />
+            </form>
+            {showSuggestions && suggestions.length > 0 && (
+              <div style={{ position: 'absolute', top: '112%', left: 0, right: 0, background: 'var(--md-surface-container)', border: '1px solid var(--md-border)', borderRadius: 16, padding: '0.35rem', zIndex: 40, boxShadow: '0 12px 32px rgba(0,0,0,0.48)' }}>
+                {suggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onMouseDown={() => {
+                      setQuery(s);
+                      setShowSuggestions(false);
+                      navigate(`/search?q=${encodeURIComponent(s)}`);
+                    }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '0.55rem 0.8rem', borderRadius: 10, fontSize: '0.9rem' }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </header>
 
         <main className="content-scroll">{children}</main>
       </div>
 
+      {toastMessage && (
+        <div role="status" aria-live="polite" className="toast-banner">
+          {toastMessage}
+        </div>
+      )}
+
       <NowPlaying />
       <PlayerBar />
 
-      <nav className="mobile-nav">
-        <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-          <Home size={18} />
+      <nav className="mobile-nav" aria-label="Mobile Navigation">
+        <NavLink to="/" end aria-label="Home" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Home size={19} />
         </NavLink>
-        <NavLink to="/explore" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-          <Compass size={18} />
+        <NavLink to="/explore" aria-label="Explore" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Compass size={19} />
         </NavLink>
-        <NavLink to="/library" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-          <Library size={18} />
+        <NavLink to="/library" aria-label="Library" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Library size={19} />
         </NavLink>
-        <NavLink to="/settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-          <Settings size={18} />
+        <NavLink to="/settings" aria-label="Settings" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Settings size={19} />
         </NavLink>
       </nav>
     </div>

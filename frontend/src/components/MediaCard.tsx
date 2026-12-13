@@ -32,11 +32,11 @@ export function MediaCard({ item, onPlayTrack }: { item: MediaItem; onPlayTrack?
   };
 
   return (
-    <button className="media-card" onClick={handleClick} type="button">
-      <div style={{ position: 'relative', width: '100%', aspectRatio: '1', borderRadius: item.type === 'artist' ? '50%' : '10px', overflow: 'hidden', background: 'var(--md-surface-high)' }}>
-        {art && <img src={art} alt={item.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+    <button className="media-card" onClick={handleClick} type="button" aria-label={item.title}>
+      <div className="media-card-art" style={{ borderRadius: item.type === 'artist' ? '50%' : '12px' }}>
+        {art && <img src={art} alt={item.title} loading="lazy" />}
         {(item.type === 'song' || item.type === 'video') && (
-          <div style={{ position: 'absolute', right: 8, bottom: 8, width: 34, height: 34, borderRadius: '50%', background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center', boxShadow: '0 2px 8px rgba(0,0,0,0.4)' }}>
+          <div className="media-card-play">
             <Play size={16} fill="currentColor" />
           </div>
         )}
@@ -45,7 +45,7 @@ export function MediaCard({ item, onPlayTrack }: { item: MediaItem; onPlayTrack?
         {item.title}
       </div>
       {item.subtitle && (
-        <div style={{ fontSize: '0.8rem', color: 'var(--md-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>
+        <div style={{ fontSize: '0.78rem', color: 'var(--md-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>
           {item.subtitle}
         </div>
       )}

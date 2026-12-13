@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { api, getArtworkUrl, getStreamUrl, type Track } from '../api/client';
+import { api, getApiBase, getArtworkUrl, getStreamUrl, type Track } from '../api/client';
 import { applyDynamicColorFromImage } from '../theme/dynamicColor';
 import { useSettingsStore } from './settingsStore';
 import { mintVideoPoToken } from '../utils/poToken';
@@ -10,24 +10,37 @@ interface PlayerState {
   queue: Track[];
   currentIndex: number;
   isPlaying: boolean;
+  isBuffering: boolean;
+  toastMessage: string | null;
   currentTime: number;
   duration: number;
   volume: number;
+  playbackRate: number;
+  sleepTimerEnd: number | null;
+  sleepAfterSong: boolean;
   shuffle: boolean;
   repeat: 'off' | 'all' | 'one';
   nowPlayingOpen: boolean;
+  listenWs: WebSocket | null;
+  listenRoomCode: string;
   initAudio: () => void;
-  playTrack: (track: Track, newQueue?: Track[]) => void;
-  togglePlay: () => void;
+  playTrack: (track: Track, newQueue?: Track[], fromSync?: boolean) => void;
+  togglePlay: (fromSync?: boolean) => void;
   next: () => void;
   prev: () => void;
-  seek: (seconds: number) => void;
+  seek: (seconds: number, fromSync?: boolean) => void;
   setVolume: (vol: number) => void;
+  setPlaybackRate: (rate: number) => void;
+  setSleepTimer: (mode: number | 'end_of_song' | null) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   addToQueue: (track: Track) => void;
   playNext: (track: Track) => void;
+  removeFromQueue: (index: number) => void;
+  showToast: (msg: string) => void;
   setNowPlayingOpen: (open: boolean) => void;
+  connectListenRoom: (roomCode: string) => void;
+  disconnectListenRoom: () => void;
 }
 
 function updateMediaSession(track: Track, actions: { togglePlay: () => void; next: () => void; prev: () => void; seek: (t: number) => void }) {
@@ -48,160 +61,289 @@ function updateMediaSession(track: Track, actions: { togglePlay: () => void; nex
   });
 }
 
-export const usePlayerStore = create<PlayerState>((set, get) => ({
-  audio: null,
-  currentTrack: null,
-  queue: [],
-  currentIndex: -1,
-  isPlaying: false,
-  currentTime: 0,
-  duration: 0,
-  volume: 0.9,
-  shuffle: false,
-  repeat: 'off',
-  nowPlayingOpen: false,
+export const usePlayerStore = create<PlayerState>((set, get) => {
+  let scrobbledVideoId: string | null = null;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  initAudio: () => {
-    if (get().audio) return;
-    const audio = new Audio();
-    audio.volume = get().volume;
-    audio.preload = 'metadata';
+  const broadcastSync = (type: string, payload: Record<string, any> = {}) => {
+    const ws = get().listenWs;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type, ...payload }));
+    }
+  };
 
-    audio.addEventListener('timeupdate', () => {
-      set({ currentTime: audio.currentTime || 0 });
-    });
-    audio.addEventListener('loadedmetadata', () => {
-      set({ duration: audio.duration || 0 });
-    });
-    audio.addEventListener('play', () => set({ isPlaying: true }));
-    audio.addEventListener('pause', () => set({ isPlaying: false }));
-    audio.addEventListener('ended', () => {
-      const { repeat, audio: el } = get();
-      if (repeat === 'one' && el) {
-        el.currentTime = 0;
-        el.play().catch(() => {});
-      } else {
-        get().next();
+  return {
+    audio: null,
+    currentTrack: null,
+    queue: [],
+    currentIndex: -1,
+    isPlaying: false,
+    isBuffering: false,
+    toastMessage: null,
+    currentTime: 0,
+    duration: 0,
+    volume: 0.9,
+    playbackRate: 1,
+    sleepTimerEnd: null,
+    sleepAfterSong: false,
+    shuffle: false,
+    repeat: 'off',
+    nowPlayingOpen: false,
+    listenWs: null,
+    listenRoomCode: '',
+
+    initAudio: () => {
+      if (get().audio) return;
+      const audio = new Audio();
+      audio.volume = get().volume;
+      audio.playbackRate = get().playbackRate;
+      audio.preload = 'metadata';
+
+      audio.addEventListener('timeupdate', () => {
+        const t = audio.currentTime || 0;
+        const d = audio.duration || 0;
+        set({ currentTime: t });
+
+        const sleepEnd = get().sleepTimerEnd;
+        if (sleepEnd && Date.now() >= sleepEnd) {
+          audio.pause();
+          set({ sleepTimerEnd: null });
+        }
+
+        const track = get().currentTrack;
+        const lbToken = useSettingsStore.getState().listenBrainzToken;
+        if (track && lbToken && d > 20 && t / d >= 0.5 && scrobbledVideoId !== track.videoId) {
+          scrobbledVideoId = track.videoId;
+          api.scrobbleListenBrainz(lbToken, track).catch(() => {});
+        }
+      });
+      audio.addEventListener('loadedmetadata', () => {
+        set({ duration: audio.duration || 0 });
+      });
+      audio.addEventListener('waiting', () => set({ isBuffering: true }));
+      audio.addEventListener('canplay', () => set({ isBuffering: false }));
+      audio.addEventListener('playing', () => set({ isBuffering: false, isPlaying: true }));
+      audio.addEventListener('error', () => {
+        set({ isBuffering: false, isPlaying: false });
+        get().showToast('Playback failed for this track');
+      });
+      audio.addEventListener('play', () => set({ isPlaying: true }));
+      audio.addEventListener('pause', () => set({ isPlaying: false, isBuffering: false }));
+      audio.addEventListener('ended', () => {
+        if (get().sleepAfterSong) {
+          set({ sleepAfterSong: false });
+          return;
+        }
+        const { repeat, audio: el } = get();
+        if (repeat === 'one' && el) {
+          el.currentTime = 0;
+          el.play().catch(() => {});
+        } else {
+          get().next();
+        }
+      });
+
+      set({ audio });
+    },
+
+    playTrack: async (track, newQueue, fromSync = false) => {
+      get().initAudio();
+      const audio = get().audio!;
+      let queue = newQueue && newQueue.length > 0 ? [...newQueue] : [...get().queue];
+      let idx = queue.findIndex((t) => t.videoId === track.videoId);
+      if (idx === -1) {
+        queue = [track, ...queue];
+        idx = 0;
       }
-    });
 
-    set({ audio });
-  },
+      set({
+        currentTrack: track,
+        queue,
+        currentIndex: idx,
+        currentTime: 0,
+        duration: track.durationSec || 0,
+        isBuffering: true,
+      });
 
-  playTrack: async (track, newQueue) => {
-    get().initAudio();
-    const audio = get().audio!;
-    let queue = newQueue && newQueue.length > 0 ? [...newQueue] : [...get().queue];
-    let idx = queue.findIndex((t) => t.videoId === track.videoId);
-    if (idx === -1) {
-      queue = [track, ...queue];
-      idx = 0;
-    }
+      const dynamicColor = useSettingsStore.getState().dynamicColor;
+      applyDynamicColorFromImage(getArtworkUrl(track.thumbnails), dynamicColor);
+      updateMediaSession(track, {
+        togglePlay: get().togglePlay,
+        next: get().next,
+        prev: get().prev,
+        seek: get().seek,
+      });
 
-    set({
-      currentTrack: track,
-      queue,
-      currentIndex: idx,
-      currentTime: 0,
-      duration: track.durationSec || 0,
-    });
+      api.recordHistory(track, track.durationSec || 0).catch(() => {});
+      if (!fromSync) {
+        broadcastSync('PLAY_TRACK', { track });
+      }
 
-    const dynamicColor = useSettingsStore.getState().dynamicColor;
-    applyDynamicColorFromImage(getArtworkUrl(track.thumbnails), dynamicColor);
-    updateMediaSession(track, {
-      togglePlay: get().togglePlay,
-      next: get().next,
-      prev: get().prev,
-      seek: get().seek,
-    });
+      const pot = await mintVideoPoToken(track.videoId);
+      if (get().currentTrack?.videoId !== track.videoId) return;
 
-    api.recordHistory(track, 0).catch(() => {});
-
-    // Mint videoId-bound PO token in the browser before loading <audio> so stream never hits 403
-    const pot = await mintVideoPoToken(track.videoId);
-    if (get().currentTrack?.videoId !== track.videoId) return;
-
-    audio.src = getStreamUrl(track.videoId, pot);
-    audio.play().catch(() => {});
-
-    // Auto-populate Up Next if playing a single track
-    if (queue.length <= 1) {
-      api
-        .upNext(track.videoId)
-        .then(({ tracks }) => {
-          const filtered = tracks.filter((t) => t.videoId !== track.videoId);
-          if (filtered.length > 0) {
-            set((state) => ({ queue: [state.queue[0], ...filtered] }));
-          }
-        })
-        .catch(() => {});
-    }
-  },
-
-  togglePlay: () => {
-    const audio = get().audio;
-    if (!audio || !get().currentTrack) return;
-    if (audio.paused) {
+      audio.src = getStreamUrl(track.videoId, pot);
+      audio.playbackRate = get().playbackRate;
       audio.play().catch(() => {});
-    } else {
-      audio.pause();
-    }
-  },
 
-  next: () => {
-    const { queue, currentIndex, shuffle, repeat } = get();
-    if (queue.length === 0) return;
-    let nextIdx = currentIndex + 1;
-    if (shuffle && queue.length > 1) {
-      nextIdx = Math.floor(Math.random() * queue.length);
-    } else if (nextIdx >= queue.length) {
-      if (repeat === 'all') nextIdx = 0;
-      else return;
-    }
-    const nextTrack = queue[nextIdx];
-    if (nextTrack) get().playTrack(nextTrack, queue);
-  },
+      if (queue.length <= 1) {
+        api
+          .upNext(track.videoId)
+          .then(({ tracks }) => {
+            const filtered = tracks.filter((t) => t.videoId !== track.videoId);
+            if (filtered.length > 0) {
+              set((state) => ({ queue: [state.queue[0], ...filtered] }));
+            }
+          })
+          .catch(() => {});
+      }
+    },
 
-  prev: () => {
-    const { audio, queue, currentIndex } = get();
-    if (audio && audio.currentTime > 4) {
-      audio.currentTime = 0;
-      return;
-    }
-    const prevIdx = currentIndex - 1;
-    if (prevIdx >= 0 && queue[prevIdx]) {
-      get().playTrack(queue[prevIdx], queue);
-    }
-  },
+    togglePlay: (fromSync = false) => {
+      const audio = get().audio;
+      if (!audio || !get().currentTrack) return;
+      if (audio.paused) {
+        audio.play().catch(() => {});
+        if (!fromSync) broadcastSync('PLAY');
+      } else {
+        audio.pause();
+        if (!fromSync) broadcastSync('PAUSE');
+      }
+    },
 
-  seek: (seconds) => {
-    const audio = get().audio;
-    if (!audio) return;
-    audio.currentTime = seconds;
-    set({ currentTime: seconds });
-  },
+    next: () => {
+      const { queue, currentIndex, shuffle, repeat } = get();
+      if (queue.length === 0) return;
+      let nextIdx = currentIndex + 1;
+      if (shuffle && queue.length > 1) {
+        nextIdx = Math.floor(Math.random() * queue.length);
+      } else if (nextIdx >= queue.length) {
+        if (repeat === 'all') nextIdx = 0;
+        else return;
+      }
+      const nextTrack = queue[nextIdx];
+      if (nextTrack) get().playTrack(nextTrack, queue);
+    },
 
-  setVolume: (volume) => {
-    const audio = get().audio;
-    if (audio) audio.volume = volume;
-    set({ volume });
-  },
+    prev: () => {
+      const { audio, queue, currentIndex } = get();
+      if (audio && audio.currentTime > 4) {
+        audio.currentTime = 0;
+        return;
+      }
+      const prevIdx = currentIndex - 1;
+      if (prevIdx >= 0 && queue[prevIdx]) {
+        get().playTrack(queue[prevIdx], queue);
+      }
+    },
 
-  toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
+    seek: (seconds, fromSync = false) => {
+      const audio = get().audio;
+      if (!audio) return;
+      audio.currentTime = seconds;
+      set({ currentTime: seconds });
+      if (!fromSync) broadcastSync('SEEK', { position: seconds });
+    },
 
-  cycleRepeat: () =>
-    set((s) => ({
-      repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off',
-    })),
+    setVolume: (volume) => {
+      const audio = get().audio;
+      if (audio) audio.volume = volume;
+      set({ volume });
+    },
 
-  addToQueue: (track) => set((s) => ({ queue: [...s.queue, track] })),
+    setPlaybackRate: (playbackRate) => {
+      const audio = get().audio;
+      if (audio) audio.playbackRate = playbackRate;
+      set({ playbackRate });
+    },
 
-  playNext: (track) =>
-    set((s) => {
-      const nextQueue = [...s.queue];
-      nextQueue.splice(Math.max(0, s.currentIndex + 1), 0, track);
-      return { queue: nextQueue };
-    }),
+    setSleepTimer: (mode) => {
+      if (mode === null) {
+        set({ sleepTimerEnd: null, sleepAfterSong: false });
+      } else if (mode === 'end_of_song') {
+        set({ sleepTimerEnd: null, sleepAfterSong: true });
+      } else {
+        set({ sleepTimerEnd: Date.now() + mode * 60 * 1000, sleepAfterSong: false });
+      }
+    },
 
-  setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
-}));
+    toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
+
+    cycleRepeat: () =>
+      set((s) => ({
+        repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off',
+      })),
+
+    addToQueue: (track) => {
+      set((s) => ({ queue: [...s.queue, track] }));
+      get().showToast(`Added "${track.title}" to queue`);
+    },
+
+    playNext: (track) => {
+      set((s) => {
+        const nextQueue = [...s.queue];
+        nextQueue.splice(Math.max(0, s.currentIndex + 1), 0, track);
+        return { queue: nextQueue };
+      });
+      get().showToast(`"${track.title}" will play next`);
+    },
+
+    removeFromQueue: (index) =>
+      set((s) => {
+        if (index === s.currentIndex) return s;
+        const nextQueue = s.queue.filter((_, i) => i !== index);
+        const nextIdx = index < s.currentIndex ? s.currentIndex - 1 : s.currentIndex;
+        return { queue: nextQueue, currentIndex: nextIdx };
+      }),
+
+    showToast: (msg) => {
+      if (toastTimer) clearTimeout(toastTimer);
+      set({ toastMessage: msg });
+      toastTimer = setTimeout(() => set({ toastMessage: null }), 2600);
+    },
+
+    setNowPlayingOpen: (nowPlayingOpen) => set({ nowPlayingOpen }),
+
+    connectListenRoom: (roomCode) => {
+      const existing = get().listenWs;
+      if (existing) existing.close();
+      const cleanRoom = roomCode.trim();
+      if (!cleanRoom) return;
+
+      const base = getApiBase().replace(/^http/, 'ws');
+      const token = useSettingsStore.getState().authToken;
+      const params = new URLSearchParams({ room: cleanRoom });
+      if (token) params.set('token', token);
+
+      const ws = new WebSocket(`${base}/ws/listen?${params.toString()}`);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'PLAY_TRACK' && msg.track) {
+            get().playTrack(msg.track, undefined, true);
+          } else if (msg.type === 'PLAY') {
+            const audio = get().audio;
+            if (audio && audio.paused) audio.play().catch(() => {});
+          } else if (msg.type === 'PAUSE') {
+            const audio = get().audio;
+            if (audio && !audio.paused) audio.pause();
+          } else if (msg.type === 'SEEK' && typeof msg.position === 'number') {
+            get().seek(msg.position, true);
+          }
+        } catch {
+          // Ignore malformed sync packets
+        }
+      };
+      ws.onclose = () => {
+        if (get().listenWs === ws) set({ listenWs: null, listenRoomCode: '' });
+      };
+      set({ listenWs: ws, listenRoomCode: cleanRoom });
+    },
+
+    disconnectListenRoom: () => {
+      const ws = get().listenWs;
+      if (ws) ws.close();
+      set({ listenWs: null, listenRoomCode: '' });
+    },
+  };
+});

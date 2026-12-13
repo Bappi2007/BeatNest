@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, Heart, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Clock, Gauge, Heart, Loader2, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
 import { api, getArtworkUrl, type LyricLine } from '../api/client';
 import { usePlayerStore } from '../store/playerStore';
 import { TrackRow } from './TrackRow';
@@ -8,21 +8,30 @@ export function NowPlaying() {
   const {
     currentTrack,
     queue,
+    currentIndex,
     isPlaying,
+    isBuffering,
     currentTime,
     duration,
+    playbackRate,
+    sleepTimerEnd,
+    sleepAfterSong,
     nowPlayingOpen,
     setNowPlayingOpen,
     playTrack,
+    removeFromQueue,
     togglePlay,
     next,
     prev,
     seek,
+    setPlaybackRate,
+    setSleepTimer,
   } = usePlayerStore();
 
   const [tab, setTab] = useState<'queue' | 'lyrics'>('queue');
   const [lyrics, setLyrics] = useState<{ synced: boolean; lines: LyricLine[] }>({ synced: false, lines: [] });
   const [liked, setLiked] = useState(false);
+  const activeLyricRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!currentTrack) return;
@@ -30,9 +39,6 @@ export function NowPlaying() {
     api.isLiked(currentTrack.videoId).then((r) => setLiked(r.liked)).catch(() => setLiked(false));
   }, [currentTrack?.videoId]);
 
-  if (!nowPlayingOpen || !currentTrack) return null;
-
-  const art = getArtworkUrl(currentTrack.thumbnails);
   const currentMs = currentTime * 1000;
   let activeLyricIndex = -1;
   if (lyrics.synced) {
@@ -41,6 +47,16 @@ export function NowPlaying() {
     }
   }
 
+  useEffect(() => {
+    if (tab === 'lyrics' && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLyricIndex, tab]);
+
+  if (!nowPlayingOpen || !currentTrack) return null;
+
+  const art = getArtworkUrl(currentTrack.thumbnails);
+
   const handleToggleLike = async () => {
     const nextLiked = !liked;
     setLiked(nextLiked);
@@ -48,15 +64,49 @@ export function NowPlaying() {
   };
 
   return (
-    <div style={{ position: 'fixed', inset: 0, bottom: 72, background: 'var(--md-bg)', zIndex: 25, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2rem', padding: '1.5rem 2rem', overflowY: 'auto' }}>
+    <div
+      role="dialog"
+      aria-label="Now Playing"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        bottom: 72,
+        background: 'var(--md-bg)',
+        zIndex: 25,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+        gap: '2rem',
+        padding: '1.5rem 2rem',
+        overflowY: 'auto',
+      }}
+    >
+      {/* Subtle Blurred Album-Art Ambient Backdrop */}
+      {art && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            bottom: 72,
+            backgroundImage: `url(${art})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            filter: 'blur(90px) saturate(1.4)',
+            opacity: 0.16,
+            pointerEvents: 'none',
+            zIndex: -1,
+          }}
+        />
+      )}
+
       {/* Left: Artwork & Controls */}
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1.25rem' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1.2rem' }}>
         <div style={{ alignSelf: 'flex-start' }}>
           <button type="button" className="pill-btn secondary" onClick={() => setNowPlayingOpen(false)}>
-            <ChevronDown size={18} /> Close
+            <ChevronDown size={18} /> Minimize
           </button>
         </div>
-        <div style={{ width: '100%', maxWidth: 340, aspectRatio: '1', borderRadius: 20, overflow: 'hidden', background: 'var(--md-surface-container)', boxShadow: '0 16px 40px rgba(0,0,0,0.45)' }}>
+        <div style={{ width: '100%', maxWidth: 340, aspectRatio: '1', borderRadius: 22, overflow: 'hidden', background: 'var(--md-surface-container)', boxShadow: '0 20px 50px rgba(0,0,0,0.55)' }}>
           {art && <img src={art} alt={currentTrack.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
         </div>
         <div style={{ textAlign: 'center', maxWidth: 360 }}>
@@ -68,31 +118,77 @@ export function NowPlaying() {
         <div style={{ width: '100%', maxWidth: 360 }}>
           <input
             type="range"
+            aria-label="Seek track position"
             min={0}
             max={duration || 1}
             value={Math.min(currentTime, duration || 1)}
             onChange={(e) => seek(Number(e.target.value))}
-            style={{ width: '100%', accentColor: 'var(--md-primary)' }}
+            style={{ width: '100%', accentColor: 'var(--md-primary)', cursor: 'pointer' }}
           />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
-          <button type="button" onClick={handleToggleLike} style={{ color: liked ? 'var(--md-primary)' : 'var(--md-text-muted)' }}>
+          <button type="button" aria-label="Like track" onClick={handleToggleLike} style={{ color: liked ? 'var(--md-primary)' : 'var(--md-text-muted)' }}>
             <Heart size={22} fill={liked ? 'currentColor' : 'none'} />
           </button>
-          <button type="button" onClick={prev}><SkipBack size={26} fill="currentColor" /></button>
+          <button type="button" aria-label="Previous track" onClick={prev}><SkipBack size={26} fill="currentColor" /></button>
           <button
             type="button"
-            onClick={togglePlay}
-            style={{ width: 56, height: 56, borderRadius: '50%', background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center' }}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            onClick={() => togglePlay()}
+            style={{ width: 58, height: 58, borderRadius: '50%', background: 'var(--md-primary)', color: 'var(--md-on-primary)', display: 'grid', placeItems: 'center', boxShadow: '0 6px 20px rgba(0,0,0,0.4)' }}
           >
-            {isPlaying ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
+            {isBuffering ? (
+              <Loader2 size={26} className="spin" />
+            ) : isPlaying ? (
+              <Pause size={26} fill="currentColor" />
+            ) : (
+              <Play size={26} fill="currentColor" />
+            )}
           </button>
-          <button type="button" onClick={next}><SkipForward size={26} fill="currentColor" /></button>
+          <button type="button" aria-label="Next track" onClick={next}><SkipForward size={26} fill="currentColor" /></button>
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', color: 'var(--md-text-muted)', background: 'var(--md-surface-container)', padding: '0.4rem 0.8rem', borderRadius: 9999, border: '1px solid var(--md-border)' }}>
+            <Gauge size={14} />
+            <select
+              aria-label="Playback speed"
+              value={playbackRate}
+              onChange={(e) => setPlaybackRate(Number(e.target.value))}
+              style={{ background: 'transparent', border: 'none', outline: 'none' }}
+            >
+              <option value={0.75}>0.75x</option>
+              <option value={1}>1.0x</option>
+              <option value={1.25}>1.25x</option>
+              <option value={1.5}>1.5x</option>
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', color: sleepTimerEnd || sleepAfterSong ? 'var(--md-primary)' : 'var(--md-text-muted)', background: 'var(--md-surface-container)', padding: '0.4rem 0.8rem', borderRadius: 9999, border: '1px solid var(--md-border)' }}>
+            <Clock size={14} />
+            <select
+              aria-label="Sleep timer"
+              value={sleepAfterSong ? 'end_of_song' : sleepTimerEnd ? 'active' : 'off'}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === 'off') setSleepTimer(null);
+                else if (v === 'end_of_song') setSleepTimer('end_of_song');
+                else setSleepTimer(Number(v));
+              }}
+              style={{ background: 'transparent', border: 'none', outline: 'none' }}
+            >
+              <option value="off">Sleep Timer: Off</option>
+              {sleepTimerEnd && <option value="active">Sleep Timer: Active</option>}
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">60 min</option>
+              <option value="end_of_song">End of song</option>
+            </select>
+          </label>
         </div>
       </div>
 
       {/* Right: Up Next & Lyrics */}
-      <div style={{ display: 'flex', flexDirection: 'column', background: 'var(--md-surface)', borderRadius: 20, padding: '1rem', overflow: 'hidden', maxHeight: '75vh' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', background: 'var(--md-glass)', backdropFilter: 'blur(18px)', border: '1px solid var(--md-border)', borderRadius: 20, padding: '1rem', overflow: 'hidden', maxHeight: '76vh' }}>
         <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
           <button type="button" className={`pill-btn ${tab === 'queue' ? '' : 'secondary'}`} onClick={() => setTab('queue')}>
             Up Next ({queue.length})
@@ -105,28 +201,49 @@ export function NowPlaying() {
         <div style={{ flex: 1, overflowY: 'auto' }}>
           {tab === 'queue' ? (
             queue.map((track, idx) => (
-              <TrackRow key={`${track.videoId}-${idx}`} track={track} onPlay={() => playTrack(track, queue)} />
+              <div key={`${track.videoId}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <TrackRow track={track} onPlay={() => playTrack(track, queue)} />
+                </div>
+                {idx !== currentIndex && (
+                  <button
+                    type="button"
+                    title="Remove from queue"
+                    aria-label={`Remove ${track.title} from queue`}
+                    onClick={() => removeFromQueue(idx)}
+                    style={{ padding: 6, color: 'var(--md-text-muted)' }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
             ))
           ) : lyrics.lines.length === 0 ? (
             <p style={{ color: 'var(--md-text-muted)', padding: '1rem' }}>No lyrics available for this track.</p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', padding: '0.5rem' }}>
-              {lyrics.lines.map((line, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => typeof line.timeMs === 'number' && seek(line.timeMs / 1000)}
-                  style={{
-                    textAlign: 'left',
-                    fontSize: i === activeLyricIndex ? '1.15rem' : '1rem',
-                    fontWeight: i === activeLyricIndex ? 700 : 400,
-                    color: i === activeLyricIndex ? 'var(--md-primary)' : 'var(--md-text-muted)',
-                    transition: 'color 150ms ease',
-                  }}
-                >
-                  {line.text || '♪'}
-                </button>
-              ))}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', padding: '0.75rem' }}>
+              {lyrics.lines.map((line, i) => {
+                const isActive = i === activeLyricIndex;
+                return (
+                  <button
+                    key={i}
+                    ref={isActive ? activeLyricRef : undefined}
+                    type="button"
+                    onClick={() => typeof line.timeMs === 'number' && seek(line.timeMs / 1000)}
+                    style={{
+                      textAlign: 'left',
+                      fontSize: isActive ? '1.2rem' : '1rem',
+                      fontWeight: isActive ? 700 : 400,
+                      color: isActive ? 'var(--md-primary)' : 'var(--md-text-muted)',
+                      transition: 'color 180ms ease, transform 180ms ease',
+                      transform: isActive ? 'scale(1.02)' : 'none',
+                      transformOrigin: 'left center',
+                    }}
+                  >
+                    {line.text || '♪'}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

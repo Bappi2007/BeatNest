@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, type Shelf, type Track } from '../api/client';
 import { MediaCard } from '../components/MediaCard';
+import { TrackListSkeleton } from '../components/Skeleton';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayerStore } from '../store/playerStore';
 
@@ -46,39 +47,46 @@ export function SearchPage() {
         ))}
       </div>
 
-      {loading && <p style={{ color: 'var(--md-text-muted)' }}>Searching "{q}"...</p>}
+      {loading && <TrackListSkeleton count={8} />}
       {error && <p style={{ color: 'var(--md-danger)' }}>Search error: {error}</p>}
       {!loading && q && shelves.length === 0 && !error && (
         <p style={{ color: 'var(--md-text-muted)' }}>No results found for "{q}".</p>
       )}
 
-      {shelves.map((shelf, i) => (
-        <section key={`${shelf.title}-${i}`}>
-          <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.75rem' }}>{shelf.title}</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-            {shelf.items.map((item, idx) => {
-              if ((item.type === 'song' || item.type === 'video') && item.videoId) {
-                const track: Track = {
-                  videoId: item.videoId,
-                  title: item.title,
-                  artists: item.artists || [],
-                  album: item.album,
-                  durationSec: item.durationSec,
-                  durationText: item.durationText,
-                  thumbnails: item.thumbnails,
-                  isExplicit: item.isExplicit,
-                };
-                return <TrackRow key={`${item.videoId}-${idx}`} track={track} onPlay={() => playTrack(track)} />;
-              }
-              return (
-                <div key={`${item.id}-${idx}`} style={{ maxWidth: 220 }}>
-                  <MediaCard item={item} />
+      {!loading &&
+        shelves.map((shelf, i) => {
+          const mediaItems = shelf.items.filter((item) => item.type !== 'song' && item.type !== 'video');
+          const trackItems = shelf.items.filter((item) => (item.type === 'song' || item.type === 'video') && item.videoId);
+          return (
+            <section key={`${shelf.title}-${i}`}>
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.75rem' }}>{shelf.title}</h2>
+              {trackItems.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', marginBottom: mediaItems.length ? '1rem' : 0 }}>
+                  {trackItems.map((item, idx) => {
+                    const track: Track = {
+                      videoId: item.videoId!,
+                      title: item.title,
+                      artists: item.artists || [],
+                      album: item.album,
+                      durationSec: item.durationSec,
+                      durationText: item.durationText,
+                      thumbnails: item.thumbnails,
+                      isExplicit: item.isExplicit,
+                    };
+                    return <TrackRow key={`${item.videoId}-${idx}`} track={track} onPlay={() => playTrack(track)} />;
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+              )}
+              {mediaItems.length > 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(165px, 1fr))', gap: '1rem' }}>
+                  {mediaItems.map((item, idx) => (
+                    <MediaCard key={`${item.id}-${idx}`} item={item} />
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
     </div>
   );
 }

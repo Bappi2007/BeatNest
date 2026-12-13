@@ -8,12 +8,14 @@ interface SettingsState {
   apiUrl: string;
   authToken: string;
   listenRoom: string;
+  listenBrainzToken: string;
   setTheme: (theme: 'dark' | 'light') => void;
   setDynamicColor: (enabled: boolean) => void;
   setQuality: (quality: 'high' | 'medium' | 'low') => void;
   setApiUrl: (url: string) => void;
   setAuthToken: (token: string) => void;
   setListenRoom: (room: string) => void;
+  setListenBrainzToken: (token: string) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -25,6 +27,7 @@ export const useSettingsStore = create<SettingsState>()(
       apiUrl: import.meta.env.VITE_API_URL || 'http://localhost:3001',
       authToken: '',
       listenRoom: '',
+      listenBrainzToken: '',
       setTheme: (theme) => {
         document.documentElement.setAttribute('data-theme', theme);
         set({ theme });
@@ -34,6 +37,7 @@ export const useSettingsStore = create<SettingsState>()(
       setApiUrl: (apiUrl) => set({ apiUrl }),
       setAuthToken: (authToken) => set({ authToken }),
       setListenRoom: (listenRoom) => set({ listenRoom }),
+      setListenBrainzToken: (listenBrainzToken) => set({ listenBrainzToken }),
     }),
     { name: 'metro-web-settings' }
   )

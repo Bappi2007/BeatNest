@@ -201,3 +201,81 @@ export function setSetting(key: string, value: string | null) {
     getDb().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 }
+
+export function getListeningStats() {
+  const rows = getDb()
+    .prepare('SELECT video_id, track_json, played_seconds, played_at FROM play_history ORDER BY played_at DESC')
+    .all() as any[];
+
+  const songCounts = new Map<string, { track: NormalizedTrack; count: number; seconds: number }>();
+  const artistCounts = new Map<string, { name: string; count: number }>();
+  let totalSeconds = 0;
+
+  for (const row of rows) {
+    const track = JSON.parse(row.track_json) as NormalizedTrack;
+    const sec = Number(row.played_seconds || track.durationSec || 0);
+    totalSeconds += sec;
+
+    const existing = songCounts.get(row.video_id);
+    if (existing) {
+      existing.count += 1;
+      existing.seconds += sec;
+    } else {
+      songCounts.set(row.video_id, { track, count: 1, seconds: sec });
+    }
+
+    for (const artist of track.artists || []) {
+      if (!artist.name) continue;
+      const a = artistCounts.get(artist.name);
+      if (a) a.count += 1;
+      else artistCounts.set(artist.name, { name: artist.name, count: 1 });
+    }
+  }
+
+  return {
+    totalPlays: rows.length,
+    totalSeconds,
+    topSongs: [...songCounts.values()].sort((a, b) => b.count - a.count).slice(0, 20),
+    topArtists: [...artistCounts.values()].sort((a, b) => b.count - a.count).slice(0, 15),
+  };
+}
+
+export function exportBackup() {
+  const likedSongs = listLikedSongs('recent');
+  const playlists = listPlaylists().map((p) => ({
+    ...p,
+    tracks: getLocalPlaylist(p.id)?.tracks || [],
+  }));
+  const history = listHistory(200);
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    likedSongs,
+    playlists,
+    history,
+  };
+}
+
+export function importBackup(data: {
+  likedSongs?: NormalizedTrack[];
+  playlists?: { name: string; description?: string; tracks?: NormalizedTrack[] }[];
+}) {
+  let importedSongs = 0;
+  let importedPlaylists = 0;
+  for (const song of data.likedSongs || []) {
+    if (song?.videoId) {
+      setLikedSong(song.videoId, true, song);
+      importedSongs++;
+    }
+  }
+  for (const pl of data.playlists || []) {
+    if (pl?.name) {
+      const created = createPlaylist(pl.name, pl.description || '');
+      for (const track of pl.tracks || []) {
+        if (track?.videoId) addTrackToPlaylist(created.id, track);
+      }
+      importedPlaylists++;
+    }
+  }
+  return { importedSongs, importedPlaylists };
+}

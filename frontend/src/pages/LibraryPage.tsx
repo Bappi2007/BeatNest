@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { BarChart3, Plus } from 'lucide-react';
 import { api, type Track } from '../api/client';
 import { TrackRow } from '../components/TrackRow';
 import { usePlayerStore } from '../store/playerStore';
 
 export function LibraryPage() {
-  const [tab, setTab] = useState<'liked' | 'playlists' | 'history'>('liked');
+  const [tab, setTab] = useState<'liked' | 'playlists' | 'history' | 'stats'>('liked');
   const [liked, setLiked] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<{ id: string; name: string; trackCount: number }[]>([]);
   const [history, setHistory] = useState<Track[]>([]);
+  const [stats, setStats] = useState<{
+    totalPlays: number;
+    totalSeconds: number;
+    topSongs: { track: Track; count: number; seconds: number }[];
+    topArtists: { name: string; count: number }[];
+  } | null>(null);
   const [newName, setNewName] = useState('');
   const playTrack = usePlayerStore((s) => s.playTrack);
 
@@ -17,6 +23,7 @@ export function LibraryPage() {
     api.likedSongs().then((r) => setLiked(r.songs)).catch(() => {});
     api.playlists().then((r) => setPlaylists(r.playlists)).catch(() => {});
     api.history().then((r) => setHistory(r.tracks)).catch(() => {});
+    api.stats().then(setStats).catch(() => {});
   };
 
   useEffect(load, []);
@@ -33,7 +40,7 @@ export function LibraryPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <h1 style={{ fontSize: '1.6rem', fontWeight: 700 }}>Library</h1>
 
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
         <button type="button" className={`pill-btn ${tab === 'liked' ? '' : 'secondary'}`} onClick={() => setTab('liked')}>
           Liked Songs ({liked.length})
         </button>
@@ -42,6 +49,9 @@ export function LibraryPage() {
         </button>
         <button type="button" className={`pill-btn ${tab === 'history' ? '' : 'secondary'}`} onClick={() => setTab('history')}>
           History
+        </button>
+        <button type="button" className={`pill-btn ${tab === 'stats' ? '' : 'secondary'}`} onClick={() => setTab('stats')}>
+          <BarChart3 size={15} /> Stats
         </button>
       </div>
 
@@ -90,6 +100,50 @@ export function LibraryPage() {
             history.map((track, idx) => (
               <TrackRow key={`${track.videoId}-${idx}`} track={track} onPlay={() => playTrack(track)} />
             ))
+          )}
+        </div>
+      )}
+
+      {tab === 'stats' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ background: 'var(--md-surface)', padding: '1rem 1.25rem', borderRadius: 14, minWidth: 160 }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--md-text-muted)' }}>Total Plays</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800 }}>{stats?.totalPlays ?? 0}</div>
+            </div>
+            <div style={{ background: 'var(--md-surface)', padding: '1rem 1.25rem', borderRadius: 14, minWidth: 160 }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--md-text-muted)' }}>Listening Time</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800 }}>{Math.round((stats?.totalSeconds ?? 0) / 60)} min</div>
+            </div>
+          </div>
+
+          {stats && stats.topArtists.length > 0 && (
+            <section>
+              <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.5rem' }}>Top Artists</h2>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {stats.topArtists.map((a) => (
+                  <span key={a.name} className="pill-btn secondary" style={{ fontSize: '0.84rem' }}>
+                    {a.name} ({a.count})
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {stats && stats.topSongs.length > 0 && (
+            <section>
+              <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.5rem' }}>Most Played Songs</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                {stats.topSongs.map((item, idx) => (
+                  <TrackRow
+                    key={`${item.track.videoId}-${idx}`}
+                    track={{ ...item.track, durationText: `${item.count} plays` }}
+                    index={idx}
+                    onPlay={() => playTrack(item.track)}
+                  />
+                ))}
+              </div>
+            </section>
           )}
         </div>
       )}
