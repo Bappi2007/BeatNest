@@ -17,7 +17,7 @@ const APP_AUTH_TOKEN = process.env.APP_AUTH_TOKEN || '';
 const app = Fastify({ logger: true });
 
 await app.register(cors, {
-  origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim()),
+  origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN.split(',').map((s) => s.trim().replace(/\/+$/, '')),
   credentials: true,
 });
 
