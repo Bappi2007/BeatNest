@@ -1,7 +1,7 @@
 import type { LyricLine } from '../types.js';
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
-const USER_AGENT = 'BeatNest/0.1.0 (https://github.com/Bappi2007/Metrolist-web)';
+const USER_AGENT = 'BeatNest/0.1.0 (https://github.com/Bappi2007/BeatNest)';
 
 export interface LrcLibTrack {
   id: number;

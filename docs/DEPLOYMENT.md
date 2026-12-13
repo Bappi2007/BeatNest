@@ -53,8 +53,8 @@ Running on a Raspberry Pi or homelab keeps all YouTube requests on your **home r
 
 ### Install & Run 24/7 with `pm2`
 ```bash
-git clone https://github.com/Bappi2007/Metrolist-web.git
-cd Metrolist-web
+git clone https://github.com/Bappi2007/BeatNest.git
+cd BeatNest
 npm install
 npm run build
 
@@ -82,8 +82,8 @@ cloudflared tunnel --url http://localhost:3001
 
 ### Run the App with `pm2`
 ```bash
-git clone https://github.com/Bappi2007/Metrolist-web.git
-cd Metrolist-web
+git clone https://github.com/Bappi2007/BeatNest.git
+cd BeatNest
 npm install
 npm run build
 

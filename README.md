@@ -47,8 +47,8 @@ Built specifically for hosting your own music streaming service anywhere you con
 
 2. **Clone & install:**
    ```powershell
-   git clone https://github.com/Bappi2007/Metrolist-web.git
-   cd Metrolist-web
+   git clone https://github.com/Bappi2007/BeatNest.git
+   cd BeatNest
    npm install
    ```
 
@@ -77,8 +77,8 @@ Built specifically for hosting your own music streaming service anywhere you con
 
 2. **Clone, install & run:**
    ```bash
-   git clone https://github.com/Bappi2007/Metrolist-web.git
-   cd Metrolist-web
+   git clone https://github.com/Bappi2007/BeatNest.git
+   cd BeatNest
    npm install
    npm start
    ```
@@ -106,8 +106,8 @@ Built specifically for hosting your own music streaming service anywhere you con
 
 2. **Clone, install & run:**
    ```bash
-   git clone https://github.com/Bappi2007/Metrolist-web.git
-   cd Metrolist-web
+   git clone https://github.com/Bappi2007/BeatNest.git
+   cd BeatNest
    npm install
    npm start
    ```
@@ -140,8 +140,8 @@ Running on a Raspberry Pi or homelab keeps all YouTube traffic on your **home re
    ```
 4. **Clone, build & run 24/7 with `pm2`:**
    ```bash
-   git clone https://github.com/Bappi2007/Metrolist-web.git
-   cd Metrolist-web
+   git clone https://github.com/Bappi2007/BeatNest.git
+   cd BeatNest
    npm install
    npm run build
    pm2 start npm --name "beatnest" -- run start:prod
@@ -170,8 +170,8 @@ Running on a Raspberry Pi or homelab keeps all YouTube traffic on your **home re
    ```
 2. **Clone, configure password protection, build & start:**
    ```bash
-   git clone https://github.com/Bappi2007/Metrolist-web.git
-   cd Metrolist-web
+   git clone https://github.com/Bappi2007/BeatNest.git
+   cd BeatNest
    cp .env.example .env
    # Edit .env and set APP_AUTH_TOKEN=your-strong-password
    npm install
